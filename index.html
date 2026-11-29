@@ -102,10 +102,10 @@
   /* pin diagram */
   .pins{background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:22px 10px 16px; position:relative; margin-bottom:14px;}
   .pin-row{display:flex; justify-content:center;}
-  .pin-row + .pin-row{margin-top:-5px;}
-  .pin{width:40px; height:40px; border-radius:50%; background:#c98a3d; border:2px solid rgba(0,0,0,.35); color:#2a1804; font-weight:800; font-size:16px; display:flex; align-items:center; justify-content:center; text-shadow:0 1px 1px rgba(255,255,255,.4);}
+  .pin{border-radius:50%; background:#c98a3d; border:2px solid rgba(0,0,0,.35); color:#2a1804; font-weight:800; font-size:16px; display:flex; align-items:center; justify-content:center; text-shadow:0 1px 1px rgba(255,255,255,.4);}
   .pin-side{position:absolute; right:10px; font-size:13px; font-weight:700; color:var(--muted);}
   .howto p, .howto li{font-size:15px; line-height:1.7;}
+  .name-stat{font-size:12px; color:var(--muted); line-height:1.4; margin:2px 0 0;}
   .hidden{display:none !important;}
 </style>
 </head>
@@ -115,7 +115,9 @@
 <div id="view-setup" class="wrap">
   <h1>モルック記録表</h1>
   <p class="notice">公開版です。記録はこの端末のブラウザに保存されます（ブラウザのデータを消すと消えます）</p>
+  <p class="notice" style="margin-top:-8px;">ホーム画面に追加するとアプリのように開けます</p>
   <p class="storage-note" id="storage-note-setup">※この環境では記録を保存できないため、開いている間だけの記録になります</p>
+  <p class="storage-note" id="sanitize-note-setup"></p>
   <div class="card">
     <label for="player-count">プレイヤー人数</label>
     <select id="player-count"></select>
@@ -129,9 +131,12 @@
 <!-- ===== メイン画面 ===== -->
 <div id="view-main" class="wrap hidden">
   <p class="storage-note" id="storage-note-main">※この環境では記録を保存できないため、開いている間だけの記録になります</p>
+  <p class="storage-note" id="sanitize-note-main"></p>
 
   <section id="tab-battle">
+    <p class="notice hidden" id="resume-note" style="font-weight:700;">前回の続きです</p>
     <div class="hero" id="hero"></div>
+    <p class="notice" id="round-label" style="margin:0 0 8px; font-weight:700;"></p>
     <div id="scoreboard"></div>
     <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
     <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
@@ -147,6 +152,7 @@
     <h2>過去のゲーム</h2>
     <div class="chips" id="date-chips"></div>
     <div id="history-list"></div>
+    <button class="btn sub hidden" id="btn-more-history">もっと見る</button>
     <div id="history-undo" class="hidden" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:space-between;gap:10px;">
       <span style="font-weight:700;">削除しました</span>
       <button class="small-btn" id="btn-undo-history" style="min-height:44px;font-weight:800;">元に戻す</button>
@@ -265,27 +271,33 @@ function save(){
   try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){ storageOK=false; showStorageNotes(); }
 }
 // 保存データの構造検証：壊れたデータでも落ちず、正しい部分だけで起動する
+// sanitizeDroppedCount: 起動時の sanitize で破棄・除去した記録の件数（項目10の通知用）
+var sanitizeDroppedCount=0;
 function sanitizePlayers(list){
   if(!Array.isArray(list) || list.length<2 || list.length>6) return null;
   for(var i=0;i<list.length;i++){ if(typeof list[i]!=="string" || list[i]==="") return null; }
   return list.slice();
 }
 function sanitizeThrows(list, playerCount){
-  if(!Array.isArray(list)) return [];
+  if(!Array.isArray(list)) return { list:[], dropped:0 };
   var out=[];
   list.forEach(function(t){
     if(t && typeof t==="object" && Number.isInteger(t.p) && Number.isInteger(t.s) &&
        t.p>=0 && t.p<playerCount && t.s>=0 && t.s<=12) out.push({p:t.p, s:t.s});
   });
-  return out;
+  return { list:out, dropped:list.length - out.length };
 }
 function sanitizeGame(g, isHistory){
   if(!g || typeof g!=="object" || Array.isArray(g)) return null;
   var players=sanitizePlayers(g.players);
   if(!players) return null;
   if(isHistory && !Array.isArray(g.throws)) return null;
-  var throws=sanitizeThrows(g.throws, players.length);
+  var st=sanitizeThrows(g.throws, players.length);
+  var throws=st.list;
   if(isHistory && throws.length===0) return null;
+  // エントリが残る場合だけ除去した投げを数える。
+  // エントリごと破棄した場合は load 側で1件として数えるので、ここでは数えない（二重数え防止）。
+  sanitizeDroppedCount += st.dropped;
   var out={ id:(typeof g.id==="string" && g.id) ? g.id : uid(), players:players, throws:throws };
   if(isHistory){
     out.finishedAt=(typeof g.finishedAt==="string") ? g.finishedAt : "";
@@ -304,7 +316,10 @@ function load(){
     if(!d || typeof d!=="object" || Array.isArray(d)) return;
     state.lastNames=Array.isArray(d.lastNames) ? d.lastNames.filter(function(n){ return typeof n==="string"; }) : [];
     state.currentGame=sanitizeGame(d.currentGame, false);
-    state.history=Array.isArray(d.history) ? d.history.map(function(h){ return sanitizeGame(h, true); }).filter(function(h){ return h!==null; }) : [];
+    if(d.currentGame && !state.currentGame) sanitizeDroppedCount++;
+    var rawHistory=Array.isArray(d.history) ? d.history : [];
+    state.history=rawHistory.map(function(h){ return sanitizeGame(h, true); }).filter(function(h){ return h!==null; });
+    sanitizeDroppedCount += rawHistory.length - state.history.length;
   }catch(e){}
 }
 function isDefaultName(n){ return /^プレイヤー\d+$/.test(n||""); }
@@ -313,10 +328,20 @@ function uid(){ return "g"+Date.now().toString(36)+Math.floor(Math.random()*1000
 // ---------- DOM ----------
 function el(id){ return document.getElementById(id); }
 var currentTab="battle";
-var pendingScore=null, editThrowIndex=-1, histFilter="all", expandedHistId=null;
+var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null;
+var histVisibleCount=10; // 履歴の段階表示：初期表示件数
+var resumedGame=false; // 起動時に保存済みの進行中ゲームを再開したかどうか（「前回の続きです」用）
 
 function showStorageNotes(){
   if(!storageOK){ el("storage-note-setup").style.display="block"; el("storage-note-main").style.display="block"; }
+}
+// 起動時の sanitize で破棄があったときだけ1行表示する（なければ出さない）
+function showSanitizeNote(){
+  if(sanitizeDroppedCount<=0) return;
+  var msg="壊れていた記録を"+sanitizeDroppedCount+"件整理しました";
+  ["sanitize-note-setup","sanitize-note-main"].forEach(function(id){
+    var n=el(id); if(n){ n.textContent=msg; n.style.display="block"; }
+  });
 }
 
 // ---------- セットアップ ----------
@@ -343,8 +368,31 @@ function buildNameFields(){
     var prev = i<typed.length ? typed[i] : state.lastNames[i];
     inp.value = (prev && !isDefaultName(prev)) ? prev : "";
     inp.id="name-"+i;
+    (function(idx){ inp.addEventListener("input", function(){ updateNameStats(); }); })(i);
     box.appendChild(inp);
+    var stat=document.createElement("div"); stat.className="name-stat"; stat.id="stat-"+i;
+    box.appendChild(stat);
   }
+  updateNameStats();
+}
+// セットアップ画面：入力中の名前の戦績を成績タブと同じ集計（computeStats）から1行で出す。
+// 履歴にない名前・空欄では何も出さない。
+function updateNameStats(){
+  var box=el("name-fields"); if(!box) return;
+  var stats=null, byName=null;
+  box.querySelectorAll("input").forEach(function(inp, i){
+    var statEl=el("stat-"+i); if(!statEl) return;
+    var name=inp.value.trim();
+    if(name===""){ statEl.textContent=""; return; }
+    if(!byName){
+      stats=computeStats();
+      byName=Object.create(null);
+      stats.forEach(function(s){ byName[s.name]=s; });
+    }
+    var s=byName[name];
+    if(!s){ statEl.textContent=""; return; }
+    statEl.textContent=s.games+"試合 "+s.wins+"勝 勝率"+Math.round(s.winRate)+"%・1投平均"+s.perThrowAvg.toFixed(1);
+  });
 }
 el("btn-start").addEventListener("click", function(){
   var n=parseInt(el("player-count").value,10), names=[];
@@ -354,6 +402,7 @@ el("btn-start").addEventListener("click", function(){
   }
   state.lastNames=names.slice();
   state.currentGame={ id:uid(), players:names, throws:[], inHistory:false };
+  resumedGame=false; // 新規開始したゲームは「前回の続き」ではない
   save(); showMain(); switchTab("battle");
 });
 el("btn-howto-setup").addEventListener("click", function(){
@@ -377,9 +426,12 @@ function showSetup(){
   el("tabbar").classList.add("hidden");
   el("pad").classList.add("hidden");
   el("view-setup").classList.remove("hidden");
+  releaseWakeLock();
   buildSetup();
 }
 function switchTab(tab){
+  // 進行中ゲームが存在しないときは、空の対戦画面を出さずセットアップへ直行する
+  if(tab==="battle" && !state.currentGame){ showSetup(); return; }
   currentTab=tab;
   ["battle","rounds","history","stats","howto","settings"].forEach(function(t){
     el("tab-"+t).classList.toggle("hidden", t!==tab);
@@ -409,15 +461,21 @@ function render(){
   if(currentTab==="rounds") renderRounds();
   if(currentTab==="history") renderHistory();
   if(currentTab==="stats") renderStats();
+  updateWakeLock();
 }
 function renderBattle(){
   var g=state.currentGame, hero=el("hero"), sb=el("scoreboard");
   if(!g){
+    el("resume-note").classList.add("hidden");
+    el("round-label").textContent="";
     hero.innerHTML='<div class="hlabel">進行中のゲームはありません</div>';
     sb.innerHTML='<button class="btn" onclick="backToSetup()">セットアップへ戻る</button>';
     el("btn-undo").disabled=true; return;
   }
   var c=currentComputed();
+  // 「前回の続きです」は、保存済みの進行中ゲームを再開した場合に、進行中だけ出す
+  el("resume-note").classList.toggle("hidden", !(resumedGame && !c.finished));
+  el("round-label").textContent = c.finished ? "" : ("ラウンド "+c.nextRound);
   if(c.finished){
     var exactWin=c.computed.some(function(t){ return t.event==="win" && t.p===c.winner; });
     var winHtml = exactWin ? '<b>50</b> 点ちょうど' : '合計 <b>'+c.totals[c.winner]+'</b> 点（残り1人で勝利）';
@@ -495,21 +553,30 @@ function fmtDateTime(iso){
 }
 function renderHistory(){
   var list=el("history-list"), chips=el("date-chips");
+  // 絞り込み中の日付が履歴から無くなっていたら絞り込みを解除する
+  // （その日の履歴を全削除したあと、画面内で全表示に戻れなくなるのを防ぐ）
+  if(histFilter!=="all" && !state.history.some(function(h){ return fmtDate(h.finishedAt)===histFilter; })){
+    histFilter="all"; histVisibleCount=10;
+  }
   var dates=[]; state.history.forEach(function(h){ var d=fmtDate(h.finishedAt); if(dates.indexOf(d)<0) dates.push(d); });
   if(dates.length>1){
     chips.innerHTML="";
     var all=document.createElement("button"); all.className="chip"+(histFilter==="all"?" active":""); all.textContent="すべて";
-    all.addEventListener("click", function(){ histFilter="all"; renderHistory(); }); chips.appendChild(all);
+    all.addEventListener("click", function(){ histFilter="all"; histVisibleCount=10; renderHistory(); }); chips.appendChild(all);
     dates.forEach(function(d){
       var b=document.createElement("button"); b.className="chip"+(histFilter===d?" active":""); b.textContent=d;
-      b.addEventListener("click", function(){ histFilter=d; renderHistory(); }); chips.appendChild(b);
+      b.addEventListener("click", function(){ histFilter=d; histVisibleCount=10; renderHistory(); }); chips.appendChild(b);
     });
   } else chips.innerHTML="";
   var items=state.history.filter(function(h){ return histFilter==="all" || fmtDate(h.finishedAt)===histFilter; });
   el("btn-clear-history").classList.toggle("hidden", state.history.length===0);
-  if(items.length===0){ list.innerHTML='<p class="empty">まだ過去のゲームはありません</p>'; return; }
+  var moreBtn=el("btn-more-history");
+  if(items.length===0){ list.innerHTML='<p class="empty">まだ過去のゲームはありません</p>'; moreBtn.classList.add("hidden"); return; }
   list.innerHTML="";
-  items.slice().reverse().forEach(function(h){
+  // 段階表示：新しい順に、まず histVisibleCount 件だけ出す。残りは「もっと見る」で10件ずつ追加。
+  var ordered=items.slice().reverse();
+  var shownItems=ordered.slice(0, histVisibleCount);
+  shownItems.forEach(function(h){
     var c=computeGame(h.players.length, h.throws);
     var div=document.createElement("div"); div.className="hist";
     var scores=h.players.map(function(n,i){ return esc(n)+" "+c.totals[i]+"点"; }).join("／");
@@ -525,7 +592,18 @@ function renderHistory(){
     div.appendChild(det); div.appendChild(del);
     list.appendChild(div);
   });
+  var remaining=ordered.length-shownItems.length;
+  if(remaining>0){
+    moreBtn.textContent="もっと見る（あと"+remaining+"件）";
+    moreBtn.classList.remove("hidden");
+  }else{
+    moreBtn.classList.add("hidden");
+  }
 }
+el("btn-more-history").addEventListener("click", function(){
+  histVisibleCount+=10;
+  renderHistory();
+});
 
 // ---------- 成績集計 ----------
 // 履歴（終了済みゲームのみ）からプレイヤー名ごとに集計する。表示のたびに再計算するので履歴削除にも追随する。
@@ -591,7 +669,7 @@ function renderStats(){
 
 // ---------- モーダル ----------
 function openModal(html){ el("modal").innerHTML=html; el("overlay").classList.add("open"); }
-function closeModal(){ el("overlay").classList.remove("open"); pendingScore=null; editThrowIndex=-1; }
+function closeModal(){ el("overlay").classList.remove("open"); pendingScore=null; editThrowIndex=-1; editSelectedScore=null; }
 el("overlay").addEventListener("click", function(e){ if(e.target===el("overlay")) closeModal(); });
 
 function previewThrow(score){
@@ -660,17 +738,99 @@ function afterThrowsChanged(){
 })();
 
 // ---------- 修正パッド ----------
+// 修正後のシミュレーション：対象の投げだけ差し替えて最後まで再計算する。
+// 合計は「そのプレイヤーの最終合計」（記録モーダルの「記録後の合計」と同じ意味）を返す。
+// 予告は、修正前の computeGame 結果と修正後の結果の差分（勝敗・失格・バーストの変化）から組み立てる。
+// 修正した投げ自体だけでなく、後続の投げで新たに生じる／消えるイベントも適用前に分かるようにするため。
+// 「ミス2回連続」のようなイベントではなく状態の予告だけは、従来どおり修正した投げの直後の状態で判定する
+// （ただし修正で試合が終了する／本人が失格する場合は、続行を前提にした文言になるので出さない）。
+function previewEditThrow(score){
+  var g=state.currentGame;
+  var before=computeGame(g.players.length, g.throws);
+  var simThrows=g.throws.map(function(t,i){ return i===editThrowIndex ? {p:t.p, s:score} : {p:t.p, s:t.s}; });
+  var sim=computeGame(g.players.length, simThrows);
+  var finalTotal=sim.totals[g.throws[editThrowIndex].p];
+  return { totalAfter:finalTotal, remain:50-finalTotal, warnings:editWarnings(g, before, sim, score) };
+}
+function editWarnings(g, before, sim, score){
+  var names=g.players, p=g.throws[editThrowIndex].p;
+  var warns=[];
+  function bustCount(c, i){ var n=0; c.computed.forEach(function(t){ if(t.p===i && t.event==="bust") n++; }); return n; }
+  // 勝敗の変化（終了／再開／勝者の交代）
+  if(!before.finished && sim.finished){
+    var winIdx=-1;
+    sim.computed.forEach(function(t,i){ if(t.event==="win") winIdx=i; });
+    if(winIdx>=0){
+      if(winIdx===editThrowIndex) warns.push({cls:"win", text:"🏆 50点ちょうどで勝利になります！"});
+      else warns.push({cls:"win", text:"🏆 この修正で、"+names[sim.winner]+"さんが50点ちょうどで勝利し、試合が終了します"});
+    }else{
+      warns.push({cls:"win", text:"🏆 この修正で、"+names[sim.winner]+"さんが残り1人となり勝利し、試合が終了します"});
+    }
+  }else if(before.finished && !sim.finished){
+    warns.push({cls:"", text:"この修正で勝者がいなくなり、試合が再開します"});
+  }else if(before.finished && sim.finished && before.winner!==sim.winner){
+    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+"さんに変わります"});
+  }
+  // 失格の変化（新たに失格／失格の取り消し）
+  for(var i=0;i<names.length;i++){
+    if(!before.disqualified[i] && sim.disqualified[i]){
+      var dqAtEdit = i===p && sim.computed[editThrowIndex] && sim.computed[editThrowIndex].event==="dq";
+      if(dqAtEdit) warns.push({cls:"dq", text:"⚠ ミス3回連続で失格になります"});
+      else warns.push({cls:"dq", text:"⚠ この修正で、"+names[i]+"さんがミス3回連続で失格になります"});
+    }else if(before.disqualified[i] && !sim.disqualified[i]){
+      warns.push({cls:"", text:"この修正で、"+names[i]+"さんの失格が取り消されます"});
+    }
+  }
+  // バーストの変化（プレイヤーごとの発生回数で比較）
+  for(var j=0;j<names.length;j++){
+    var bB=bustCount(before, j), bA=bustCount(sim, j);
+    if(bA>bB){
+      if(j===p && sim.computed[editThrowIndex] && sim.computed[editThrowIndex].event==="bust")
+        warns.push({cls:"bust", text:"⚠ 50点を超えるためバーストし、25点に戻ります"});
+      else
+        warns.push({cls:"bust", text:"⚠ この修正で、"+names[j]+"さんがバーストし、25点に戻ります"});
+    }else if(bA<bB){
+      warns.push({cls:"", text:"この修正で、"+names[j]+"さんのバーストがなくなります"});
+    }
+  }
+  // 状態の予告：修正した投げでミス2回連続になる場合（試合が続き、本人が失格していないときだけ）
+  var mine=sim.computed[editThrowIndex];
+  if(score===0 && mine && mine.missStreakAfter===2 && !sim.finished && !sim.disqualified[p]){
+    warns.push({cls:"dq", text:"⚠ ミス2回連続になります。次にミスすると失格になります"});
+  }
+  return warns;
+}
+function selectEditScore(score){
+  editSelectedScore=score;
+  var pv=previewEditThrow(score);
+  var html='<div class="m-preview">修正後の合計 <b>'+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
+  pv.warnings.forEach(function(w){
+    html+='<div class="m-warn'+(w.cls ? " "+w.cls : "")+'">'+esc(w.text)+'</div>';
+  });
+  el("edit-preview").innerHTML=html;
+  el("modal").querySelectorAll("[data-sc]").forEach(function(b){
+    var on=parseInt(b.getAttribute("data-sc"),10)===score;
+    b.style.background= on ? "var(--accent)" : (b.getAttribute("data-obg")||"");
+    b.style.color= on ? "var(--accent-text)" : (b.getAttribute("data-ocolor")||"");
+  });
+  el("m-apply").disabled=false;
+}
 function openEditPad(idx){
-  editThrowIndex=idx;
+  editThrowIndex=idx; editSelectedScore=null;
   var g=state.currentGame; var t=g.throws[idx];
   var html='<div class="m-title">'+esc(g.players[t.p])+'さんの得点を修正</div><div class="m-preview">現在 '+t.s+'点</div><div class="pad-grid" style="margin-top:12px;">';
   for(var i=1;i<=12;i++) html+='<button data-sc="'+i+'" style="min-height:54px;font-size:22px;font-weight:800;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);">'+i+'</button>';
   html+='</div><button class="zero" data-sc="0" style="width:100%;margin-top:8px;min-height:54px;font-size:22px;font-weight:800;border-radius:10px;border:1px solid var(--danger);background:var(--danger-bg);color:var(--danger);">0（ミス）</button>';
+  html+='<div id="edit-preview"></div>';
+  html+='<button class="btn" id="m-apply" disabled>この得点に修正する</button>';
   html+='<button class="btn sub" id="m-cancel">やめる</button>';
   openModal(html);
   el("modal").querySelectorAll("[data-sc]").forEach(function(b){
-    b.addEventListener("click", function(){ applyEditScore(parseInt(b.getAttribute("data-sc"),10)); });
+    b.setAttribute("data-obg", b.style.background);
+    b.setAttribute("data-ocolor", b.style.color);
+    b.addEventListener("click", function(){ selectEditScore(parseInt(b.getAttribute("data-sc"),10)); });
   });
+  el("m-apply").addEventListener("click", function(){ if(editSelectedScore!==null) applyEditScore(editSelectedScore); });
   el("m-cancel").addEventListener("click", closeModal);
 }
 function applyEditScore(score){
@@ -754,13 +914,19 @@ el("btn-clear-history").addEventListener("click", function(){
 
 // ---------- 遊び方 ----------
 function pinDiagramHTML(){
+  // ピン直径から列ピッチを導く（千鳥配置：列ピッチ＝直径×0.875）
+  var PIN_D=40; // ピンの直径(px)
+  var rowPitch=PIN_D*0.875;
+  var rowOverlap=PIN_D-rowPitch; // 前の列に重ねる量
   var rows=[[7,9,8],[5,11,12,6],[3,10,4],[1,2]];
   var html='<div class="pins"><span class="pin-side" style="top:14px;">奥</span>';
-  rows.forEach(function(r){
-    html+='<div class="pin-row">'+r.map(function(n){ return '<div class="pin">'+n+'</div>'; }).join("")+'</div>';
+  rows.forEach(function(r,ri){
+    var rowStyle = ri>0 ? ' style="margin-top:-'+rowOverlap+'px;"' : '';
+    html+='<div class="pin-row"'+rowStyle+'>'+r.map(function(n){ return '<div class="pin" style="width:'+PIN_D+'px;height:'+PIN_D+'px;">'+n+'</div>'; }).join("")+'</div>';
   });
   html+='<span class="pin-side" style="bottom:14px;">手前</span></div>';
-  html+='<p class="notice" style="text-align:center;">↑ 奥 ／ 投げる位置は手前側（手前から 1,2／3,10,4／5,11,12,6／7,9,8）</p>';
+  html+='<p class="notice" style="text-align:center;">↑ 奥 ／ 投げる位置は手前側</p>';
+  html+='<p class="notice" style="text-align:center;">列の並び（手前から）：1,2／3,10,4／5,11,12,6／7,9,8</p>';
   return html;
 }
 el("howto-content").innerHTML =
@@ -871,12 +1037,66 @@ function fallbackCopy(text, done){
   }catch(e){ done(false); }
 }
 
+// ---------- Wake Lock（対戦中は画面を暗くしない） ----------
+var wakeLockObj=null;
+var wakeLockPending=false; // 取得リクエスト送信中（Promise未解決）の二重取得を防ぐ
+function wakeLockWanted(){
+  try{
+    if(currentTab==="battle" && state.currentGame && !el("view-main").classList.contains("hidden")){
+      var c=currentComputed();
+      return !!c && !c.finished && document.visibilityState!=="hidden";
+    }
+  }catch(e){}
+  return false;
+}
+function requestWakeLock(){
+  if(wakeLockObj || wakeLockPending) return;
+  try{
+    if(!("wakeLock" in navigator) || !navigator.wakeLock || !navigator.wakeLock.request) return;
+    wakeLockPending=true;
+    var p=navigator.wakeLock.request("screen");
+    if(p && typeof p.then==="function"){
+      p.then(function(lock){
+        wakeLockPending=false;
+        // 取得中に不要になっていたら、保持せず即解放する（解放漏れ防止）
+        if(!wakeLockWanted()){
+          try{ if(lock && lock.release) lock.release(); }catch(e){}
+          return;
+        }
+        wakeLockObj=lock;
+        if(lock && lock.addEventListener){
+          lock.addEventListener("release", function(){ if(wakeLockObj===lock) wakeLockObj=null; });
+        }
+      }, function(){ wakeLockPending=false; /* 取得失敗時は何もしない */ });
+    }else{
+      wakeLockPending=false;
+    }
+  }catch(e){ wakeLockPending=false; }
+}
+function releaseWakeLock(){
+  if(!wakeLockObj) return;
+  var lock=wakeLockObj; wakeLockObj=null;
+  try{ if(lock.release) lock.release(); }catch(e){}
+}
+function updateWakeLock(){
+  if(wakeLockWanted()) requestWakeLock(); else releaseWakeLock();
+}
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState==="visible") updateWakeLock();
+  else releaseWakeLock();
+});
+
 // ---------- 初期化 ----------
 load();
 showStorageNotes();
+showSanitizeNote();
 renderFbToggles();
 buildSetup();
-if(state.currentGame){ showMain(); }
+if(state.currentGame){
+  // 保存済みの進行中ゲームを読み込んで再開したときだけ「前回の続きです」の対象にする
+  if(!computeGame(state.currentGame.players.length, state.currentGame.throws).finished) resumedGame=true;
+  showMain();
+}
 </script>
 </body>
 </html>
