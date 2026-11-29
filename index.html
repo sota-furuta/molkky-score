@@ -529,19 +529,32 @@ function renderHistory(){
 
 // ---------- 成績集計 ----------
 // 履歴（終了済みゲームのみ）からプレイヤー名ごとに集計する。表示のたびに再計算するので履歴削除にも追随する。
-// 勝者・最終合計・失格は履歴の throws から computeGame で求める（履歴表示と同じ判定）。
+// 勝者・バースト・失格は履歴の throws から computeGame で求める（履歴表示と同じ判定）。
+// 1投平均・ミス率は投げ値そのもの（バーストした投げも投げ値のまま）で集計する。
 function computeStats(){
   var byName=Object.create(null), order=[];
   state.history.forEach(function(h){
     var c=computeGame(h.players.length, h.throws);
     // 50点ちょうどで勝利したゲームか（残り1人での勝利 lastwin は含めない）
     var exactWin = c.winner>=0 && c.computed.some(function(t){ return t.event==="win" && t.p===c.winner; });
+    // 投げ単位の集計（このゲーム分）
+    var throwAgg=h.players.map(function(){ return { count:0, sum:0, miss:0, bust:0 }; });
+    c.computed.forEach(function(t){
+      var a=throwAgg[t.p];
+      a.count++;
+      a.sum+=t.s;
+      if(t.s===0) a.miss++;
+      if(t.event==="bust") a.bust++;
+    });
     h.players.forEach(function(name,i){
-      if(!byName[name]){ byName[name]={ name:name, games:0, wins:0, scoreSum:0, best:0, exact50:0 }; order.push(name); }
+      if(!byName[name]){ byName[name]={ name:name, games:0, wins:0, exact50:0, throwCount:0, throwSum:0, missCount:0, busts:0, dqs:0 }; order.push(name); }
       var s=byName[name];
       s.games++;
-      s.scoreSum+=c.totals[i];
-      if(c.totals[i]>s.best) s.best=c.totals[i];
+      s.throwCount+=throwAgg[i].count;
+      s.throwSum+=throwAgg[i].sum;
+      s.missCount+=throwAgg[i].miss;
+      s.busts+=throwAgg[i].bust;
+      if(c.disqualified[i]) s.dqs++;
       if(i===c.winner){
         s.wins++;
         if(exactWin) s.exact50++;
@@ -549,7 +562,11 @@ function computeStats(){
     });
   });
   var list=order.map(function(n){ return byName[n]; });
-  list.forEach(function(s){ s.winRate = s.games>0 ? (s.wins/s.games*100) : 0; s.avg = s.games>0 ? (s.scoreSum/s.games) : 0; });
+  list.forEach(function(s){
+    s.winRate = s.games>0 ? (s.wins/s.games*100) : 0;
+    s.perThrowAvg = s.throwCount>0 ? (s.throwSum/s.throwCount) : 0;
+    s.missRate = s.throwCount>0 ? (s.missCount/s.throwCount*100) : 0;
+  });
   list.sort(function(a,b){
     if(b.wins!==a.wins) return b.wins-a.wins;
     if(b.winRate!==a.winRate) return b.winRate-a.winRate;
@@ -561,11 +578,12 @@ function renderStats(){
   var box=el("stats-list");
   if(state.history.length===0){ box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; return; }
   var list=computeStats();
-  var html='<table class="rounds"><tr><th>プレイヤー</th><th>試合</th><th>優勝</th><th>勝率</th><th>平均</th><th>最高</th><th>50点到達</th></tr>';
+  var html='<table class="rounds"><tr><th>プレイヤー</th><th>試合</th><th>勝利数</th><th>勝率</th><th>1投平均</th><th>ミス率</th><th>バースト</th><th>失格</th><th>50点到達</th></tr>';
   list.forEach(function(s){
     html+='<tr><td style="font-weight:700; word-break:break-all;">'+esc(s.name)+'</td>'+
       '<td>'+s.games+'</td><td>'+s.wins+'</td><td>'+Math.round(s.winRate)+'%</td>'+
-      '<td>'+s.avg.toFixed(1)+'</td><td>'+s.best+'</td><td>'+s.exact50+'</td></tr>';
+      '<td>'+s.perThrowAvg.toFixed(1)+'</td><td>'+Math.round(s.missRate)+'%</td>'+
+      '<td>'+s.busts+'</td><td>'+s.dqs+'</td><td>'+s.exact50+'</td></tr>';
   });
   html+='</table>';
   box.innerHTML=html;
