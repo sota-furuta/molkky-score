@@ -123,6 +123,14 @@
     <button class="btn" id="btn-start">ゲーム開始</button>
     <button class="btn sub" id="btn-howto-setup">遊び方を見る</button>
   </div>
+  <div class="card" id="feedback-card">
+    <div style="font-weight:700;">記録時のお知らせ</div>
+    <p class="notice" style="margin:4px 0 0;">記録が確定したときに、振動と音でお知らせします。</p>
+    <div class="fb-row">
+      <button class="chip" id="fb-vibrate" aria-pressed="true">振動 ON</button>
+      <button class="chip" id="fb-sound" aria-pressed="true">音 ON</button>
+    </div>
+  </div>
 </div>
 
 <!-- ===== メイン画面 ===== -->
@@ -132,14 +140,6 @@
   <section id="tab-battle">
     <div class="hero" id="hero"></div>
     <div id="scoreboard"></div>
-    <div class="card" id="feedback-card">
-      <div style="font-weight:700;">記録時のお知らせ</div>
-      <p class="notice" style="margin:4px 0 0;">記録が確定したときに、振動と音でお知らせします。</p>
-      <div class="fb-row">
-        <button class="chip" id="fb-vibrate" aria-pressed="true">振動 ON</button>
-        <button class="chip" id="fb-sound" aria-pressed="false">音 OFF</button>
-      </div>
-    </div>
     <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
     <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
   </section>
@@ -696,8 +696,8 @@ el("howto-content").innerHTML =
 function esc(s){ return String(s).replace(/[&<>"']/g, function(ch){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]; }); }
 
 // ---------- 記録時のフィードバック（振動／音） ----------
-var FB_KEY="molkky-feedback-settings";
-var fbSettings={ vibrate:true, sound:false };
+var FB_KEY="molkky-feedback-settings-v2";
+var fbSettings={ vibrate:true, sound:true };
 (function loadFbSettings(){
   try{
     var raw=localStorage.getItem(FB_KEY);
