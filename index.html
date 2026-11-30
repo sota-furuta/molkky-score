@@ -106,6 +106,11 @@
   .pin-side{position:absolute; right:10px; font-size:13px; font-weight:700; color:var(--muted);}
   .howto p, .howto li{font-size:15px; line-height:1.7;}
   .name-stat{font-size:12px; color:var(--muted); line-height:1.4; margin:2px 0 0;}
+  /* チーム戦セットアップ */
+  .team-block{border-top:1px solid var(--border); margin-top:14px; padding-top:6px;}
+  .team-block:first-child{border-top:none; margin-top:2px; padding-top:0;}
+  .mini-btn{min-height:48px; padding:6px 12px; font-size:14px; font-weight:700; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
+  .sb-members{display:block; font-size:12px; font-weight:400; color:var(--muted); white-space:normal; word-break:break-all;}
   .hidden{display:none !important;}
 </style>
 </head>
@@ -119,9 +124,20 @@
   <p class="storage-note" id="storage-note-setup">※この環境では記録を保存できないため、開いている間だけの記録になります</p>
   <p class="storage-note" id="sanitize-note-setup"></p>
   <div class="card">
-    <label for="player-count">プレイヤー人数</label>
-    <select id="player-count"></select>
-    <div id="name-fields"></div>
+    <div class="fb-row" style="margin-top:0;">
+      <button class="chip" id="mode-solo">個人戦</button>
+      <button class="chip" id="mode-team">チーム戦</button>
+    </div>
+    <div id="setup-solo">
+      <label for="player-count">プレイヤー人数</label>
+      <select id="player-count"></select>
+      <div id="name-fields"></div>
+    </div>
+    <div id="setup-team" class="hidden">
+      <label for="team-count">チーム数</label>
+      <select id="team-count"></select>
+      <div id="team-fields"></div>
+    </div>
     <button class="btn" id="btn-start">ゲーム開始</button>
     <button class="btn sub" id="btn-howto-setup">遊び方を見る</button>
     <button class="btn sub" id="btn-settings-setup">設定を開く</button>
@@ -162,7 +178,7 @@
 
   <section id="tab-stats" class="hidden">
     <h2>成績</h2>
-    <p class="notice">過去のゲームから、プレイヤーごとの通算成績を集計しています。</p>
+    <p class="notice">過去のゲームから、プレイヤーごとの通算成績を集計しています（チーム戦を含みます）。チーム戦の試合数・勝利数・50点到達は、所属メンバー全員に数えています。チームの失格は個人の失格には数えていません。</p>
     <div id="stats-list" style="overflow-x:auto;"></div>
   </section>
 
@@ -257,6 +273,20 @@ function computeGame(playerCount, throwsList){
   return {totals:totals, missStreak:missStreak, disqualified:disqualified, winner:winner,
           finished:finished, current:current, computed:computed, nextRound:nextRound};
 }
+// チーム戦のメンバー・ローテーション（純粋関数）
+// teams: [[メンバー名,...],...]、throwsList の p はチームindex。
+// そのチームが投げた回数（この投げより前の投げ数）でメンバーが順番に回る。
+function teamMemberIndexAt(teams, throwsList, idx){
+  var p=throwsList[idx].p, cnt=0;
+  for(var i=0;i<idx;i++) if(throwsList[i].p===p) cnt++;
+  return cnt % teams[p].length;
+}
+// チーム teamIdx が次に投げるメンバーの index
+function teamNextMemberIndex(teams, throwsList, teamIdx){
+  var cnt=0;
+  for(var i=0;i<throwsList.length;i++) if(throwsList[i].p===teamIdx) cnt++;
+  return cnt % teams[teamIdx].length;
+}
 // === RULES END ===
 
 // ---------- 状態管理 ----------
@@ -265,7 +295,7 @@ var storageOK=true;
 try{ localStorage.setItem("__molkky_test","1"); localStorage.removeItem("__molkky_test"); }
 catch(e){ storageOK=false; }
 
-var state={ lastNames:[], currentGame:null, history:[] };
+var state={ lastNames:[], lastTeams:null, currentGame:null, history:[] };
 function save(){
   if(!storageOK) return;
   try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){ storageOK=false; showStorageNotes(); }
@@ -287,10 +317,30 @@ function sanitizeThrows(list, playerCount){
   });
   return { list:out, dropped:list.length - out.length };
 }
+// チーム戦のメンバー構成の検証：チーム数と一致し、各チーム2〜4人の空でない文字列の配列であること。
+// 壊れていたらエントリごと破棄する（players が壊れた場合と同じ流儀。呼び出し側で1件として数える）。
+function sanitizeTeams(list, teamCount){
+  if(!Array.isArray(list) || list.length!==teamCount) return null;
+  var out=[];
+  for(var i=0;i<list.length;i++){
+    var mem=list[i];
+    if(!Array.isArray(mem) || mem.length<2 || mem.length>4) return null;
+    for(var j=0;j<mem.length;j++){ if(typeof mem[j]!=="string" || mem[j]==="") return null; }
+    out.push(mem.slice());
+  }
+  return out;
+}
 function sanitizeGame(g, isHistory){
   if(!g || typeof g!=="object" || Array.isArray(g)) return null;
   var players=sanitizePlayers(g.players);
   if(!players) return null;
+  var teams=null;
+  if(g.mode==="team"){
+    // チーム戦のチーム数は2〜4（UI仕様）。sanitizePlayers の上限6のままでは5〜6チームを通してしまうため、ここで絞る。
+    if(players.length>4) return null;
+    teams=sanitizeTeams(g.teams, players.length);
+    if(!teams) return null;
+  }
   if(isHistory && !Array.isArray(g.throws)) return null;
   var st=sanitizeThrows(g.throws, players.length);
   var throws=st.list;
@@ -299,6 +349,7 @@ function sanitizeGame(g, isHistory){
   // エントリごと破棄した場合は load 側で1件として数えるので、ここでは数えない（二重数え防止）。
   sanitizeDroppedCount += st.dropped;
   var out={ id:(typeof g.id==="string" && g.id) ? g.id : uid(), players:players, throws:throws };
+  if(teams){ out.mode="team"; out.teams=teams; }
   if(isHistory){
     out.finishedAt=(typeof g.finishedAt==="string") ? g.finishedAt : "";
   }else{
@@ -315,6 +366,7 @@ function load(){
     var d=JSON.parse(raw);
     if(!d || typeof d!=="object" || Array.isArray(d)) return;
     state.lastNames=Array.isArray(d.lastNames) ? d.lastNames.filter(function(n){ return typeof n==="string"; }) : [];
+    state.lastTeams=sanitizeLastTeams(d.lastTeams);
     state.currentGame=sanitizeGame(d.currentGame, false);
     if(d.currentGame && !state.currentGame) sanitizeDroppedCount++;
     var rawHistory=Array.isArray(d.history) ? d.history : [];
@@ -322,7 +374,25 @@ function load(){
     sanitizeDroppedCount += rawHistory.length - state.history.length;
   }catch(e){}
 }
+// セットアップの前回入力（チーム名・メンバー名）の復元用検証。壊れていたら null（既定表示に戻る）。
+function sanitizeLastTeams(lt){
+  if(!lt || typeof lt!=="object" || Array.isArray(lt)) return null;
+  var names=lt.names, members=lt.members;
+  if(!Array.isArray(names) || names.length<2 || names.length>4) return null;
+  if(!Array.isArray(members) || members.length!==names.length) return null;
+  for(var i=0;i<names.length;i++){
+    if(typeof names[i]!=="string" || names[i]==="") return null;
+    if(!Array.isArray(members[i]) || members[i].length<2 || members[i].length>4) return null;
+    for(var j=0;j<members[i].length;j++){ if(typeof members[i][j]!=="string" || members[i][j]==="") return null; }
+  }
+  return { names:names.slice(), members:members.map(function(m){ return m.slice(); }) };
+}
 function isDefaultName(n){ return /^プレイヤー\d+$/.test(n||""); }
+function isDefaultTeamName(n){ return /^チーム\d+$/.test(n||""); }
+function isTeamGame(g){ return !!g && g.mode==="team" && Array.isArray(g.teams); }
+// チーム戦：投げ idx を投げたメンバー名／次に teamIdx が投げるメンバー名
+function memberNameForThrow(g, idx){ return g.teams[g.throws[idx].p][teamMemberIndexAt(g.teams, g.throws, idx)]; }
+function nextMemberName(g, teamIdx){ return g.teams[teamIdx][teamNextMemberIndex(g.teams, g.throws, teamIdx)]; }
 function uid(){ return "g"+Date.now().toString(36)+Math.floor(Math.random()*100000).toString(36); }
 
 // ---------- DOM ----------
@@ -345,6 +415,8 @@ function showSanitizeNote(){
 }
 
 // ---------- セットアップ ----------
+var setupMode="solo"; // "solo"=個人戦 / "team"=チーム戦（既定は個人戦）
+var teamMemberCounts=[2,2,2,2]; // チームごとのメンバー人数（セットアップ編集中の状態）
 function buildSetup(){
   var sel=el("player-count");
   if(sel.options.length===0){
@@ -352,8 +424,30 @@ function buildSetup(){
     sel.value = Math.min(6, Math.max(2, state.lastNames.length||3));
     sel.addEventListener("change", buildNameFields);
   }
+  var tsel=el("team-count");
+  if(tsel.options.length===0){
+    for(var t=2;t<=4;t++){ var to=document.createElement("option"); to.value=t; to.textContent=t+"チーム"; tsel.appendChild(to); }
+    tsel.value = state.lastTeams ? state.lastTeams.names.length : 2;
+    tsel.addEventListener("change", buildTeamFields);
+    if(state.lastTeams) teamMemberCounts=state.lastTeams.members.map(function(m){ return m.length; }).concat([2,2,2,2]).slice(0,4);
+  }
+  renderModeToggle();
   buildNameFields();
+  buildTeamFields();
 }
+function renderModeToggle(){
+  el("mode-solo").classList.toggle("active", setupMode==="solo");
+  el("mode-team").classList.toggle("active", setupMode==="team");
+  el("setup-solo").classList.toggle("hidden", setupMode!=="solo");
+  el("setup-team").classList.toggle("hidden", setupMode!=="team");
+}
+function setSetupMode(m){
+  setupMode=m;
+  renderModeToggle();
+  if(m==="solo") buildNameFields(); else buildTeamFields();
+}
+el("mode-solo").addEventListener("click", function(){ setSetupMode("solo"); });
+el("mode-team").addEventListener("click", function(){ setSetupMode("team"); });
 function buildNameFields(){
   var n=parseInt(el("player-count").value,10);
   var box=el("name-fields");
@@ -394,14 +488,104 @@ function updateNameStats(){
     statEl.textContent=s.games+"試合 "+s.wins+"勝 勝率"+Math.round(s.winRate)+"%・1投平均"+s.perThrowAvg.toFixed(1);
   });
 }
-el("btn-start").addEventListener("click", function(){
-  var n=parseInt(el("player-count").value,10), names=[];
-  for(var i=0;i<n;i++){
-    var v=el("name-"+i).value.trim();
-    names.push(v==="" ? ("プレイヤー"+(i+1)) : v);
+// チーム戦のセットアップ入力欄。再構築前に、現在入力されているチーム名・メンバー名を保持する。
+// メンバー欄のプレースホルダーは全チーム通しで プレイヤー1,2,3… と連番にする
+// （チームごとに1から振ると、同名が別チームに量産されて成績が混ざるため）。
+function buildTeamFields(){
+  var n=parseInt(el("team-count").value,10);
+  var box=el("team-fields");
+  // 再構築前の入力を保持
+  var typedNames=[], typedMembers=[];
+  for(var t=0;t<4;t++){
+    var tn=el("tname-"+t); typedNames.push(tn ? tn.value : null);
+    var mem=[];
+    for(var m=0;m<4;m++){ var mi=el("mname-"+t+"-"+m); mem.push(mi ? mi.value : null); }
+    typedMembers.push(mem);
   }
-  state.lastNames=names.slice();
-  state.currentGame={ id:uid(), players:names, throws:[], inHistory:false };
+  box.innerHTML="";
+  var counter=0; // プレイヤーN の通し番号
+  for(var i=0;i<n;i++){
+    var block=document.createElement("div"); block.className="team-block";
+    var lab=document.createElement("label"); lab.textContent="チーム"+(i+1); block.appendChild(lab);
+    var tinp=document.createElement("input"); tinp.type="text"; tinp.maxLength=20;
+    tinp.placeholder="チーム"+(i+1); tinp.id="tname-"+i;
+    var prevT = typedNames[i]!==null && typedNames[i]!==undefined ? typedNames[i]
+      : (state.lastTeams && state.lastTeams.names[i] && !isDefaultTeamName(state.lastTeams.names[i]) ? state.lastTeams.names[i] : "");
+    tinp.value=prevT||"";
+    block.appendChild(tinp);
+    var mc=teamMemberCounts[i]||2;
+    for(var j=0;j<mc;j++){
+      counter++;
+      var mlab=document.createElement("label"); mlab.textContent="メンバー"+(j+1); block.appendChild(mlab);
+      var minp=document.createElement("input"); minp.type="text"; minp.maxLength=20;
+      minp.placeholder="プレイヤー"+counter; minp.id="mname-"+i+"-"+j;
+      var prevM = (typedMembers[i] && typedMembers[i][j]!==null && typedMembers[i][j]!==undefined) ? typedMembers[i][j]
+        : (state.lastTeams && state.lastTeams.members[i] && state.lastTeams.members[i][j] && !isDefaultName(state.lastTeams.members[i][j]) ? state.lastTeams.members[i][j] : "");
+      minp.value=prevM||"";
+      (function(inp){ inp.addEventListener("input", function(){ updateMemberStats(); }); })(minp);
+      block.appendChild(minp);
+      var mstat=document.createElement("div"); mstat.className="name-stat"; mstat.id="mstat-"+i+"-"+j;
+      block.appendChild(mstat);
+    }
+    var row=document.createElement("div"); row.className="fb-row";
+    if(mc<4){
+      var add=document.createElement("button"); add.className="mini-btn"; add.textContent="メンバーを追加";
+      (function(idx){ add.addEventListener("click", function(){ teamMemberCounts[idx]=Math.min(4,(teamMemberCounts[idx]||2)+1); buildTeamFields(); }); })(i);
+      row.appendChild(add);
+    }
+    if(mc>2){
+      var del=document.createElement("button"); del.className="mini-btn"; del.textContent="メンバーを削除";
+      (function(idx){ del.addEventListener("click", function(){ teamMemberCounts[idx]=Math.max(2,(teamMemberCounts[idx]||2)-1); buildTeamFields(); }); })(i);
+      row.appendChild(del);
+    }
+    block.appendChild(row);
+    box.appendChild(block);
+  }
+  updateMemberStats();
+}
+// チーム戦セットアップ：メンバー名欄の下に、その名前の戦績を個人戦と同じ集計・文言で出す。
+function updateMemberStats(){
+  var box=el("team-fields"); if(!box) return;
+  var byName=null;
+  box.querySelectorAll("input").forEach(function(inp){
+    var parts=inp.id.split("-");
+    if(parts[0]!=="mname") return;
+    var statEl=el("mstat-"+parts[1]+"-"+parts[2]); if(!statEl) return;
+    var name=inp.value.trim();
+    if(name===""){ statEl.textContent=""; return; }
+    if(!byName){
+      byName=Object.create(null);
+      computeStats().forEach(function(s){ byName[s.name]=s; });
+    }
+    var s=byName[name];
+    statEl.textContent = s ? (s.games+"試合 "+s.wins+"勝 勝率"+Math.round(s.winRate)+"%・1投平均"+s.perThrowAvg.toFixed(1)) : "";
+  });
+}
+el("btn-start").addEventListener("click", function(){
+  if(setupMode==="team"){
+    var tc=parseInt(el("team-count").value,10), teamNames=[], teams=[], counter=0;
+    for(var t=0;t<tc;t++){
+      var tv=el("tname-"+t).value.trim();
+      teamNames.push(tv==="" ? ("チーム"+(t+1)) : tv);
+      var mem=[], mc=teamMemberCounts[t]||2;
+      for(var m=0;m<mc;m++){
+        counter++;
+        var mv=el("mname-"+t+"-"+m).value.trim();
+        mem.push(mv==="" ? ("プレイヤー"+counter) : mv);
+      }
+      teams.push(mem);
+    }
+    state.lastTeams={ names:teamNames.slice(), members:teams.map(function(m){ return m.slice(); }) };
+    state.currentGame={ id:uid(), mode:"team", players:teamNames, teams:teams, throws:[], inHistory:false };
+  }else{
+    var n=parseInt(el("player-count").value,10), names=[];
+    for(var i=0;i<n;i++){
+      var v=el("name-"+i).value.trim();
+      names.push(v==="" ? ("プレイヤー"+(i+1)) : v);
+    }
+    state.lastNames=names.slice();
+    state.currentGame={ id:uid(), players:names, throws:[], inHistory:false };
+  }
   resumedGame=false; // 新規開始したゲームは「前回の続き」ではない
   save(); showMain(); switchTab("battle");
 });
@@ -476,23 +660,26 @@ function renderBattle(){
   // 「前回の続きです」は、保存済みの進行中ゲームを再開した場合に、進行中だけ出す
   el("resume-note").classList.toggle("hidden", !(resumedGame && !c.finished));
   el("round-label").textContent = c.finished ? "" : ("ラウンド "+c.nextRound);
+  var team=isTeamGame(g);
   if(c.finished){
     var exactWin=c.computed.some(function(t){ return t.event==="win" && t.p===c.winner; });
-    var winHtml = exactWin ? '<b>50</b> 点ちょうど' : '合計 <b>'+c.totals[c.winner]+'</b> 点（残り1人で勝利）';
+    var winHtml = exactWin ? '<b>50</b> 点ちょうど' : '合計 <b>'+c.totals[c.winner]+'</b> 点（残り1'+(team?"チーム":"人")+'で勝利）';
     hero.innerHTML='<div class="hlabel">🏆 勝者</div><div class="hname">'+esc(g.players[c.winner])+'</div><div class="hremain">'+winHtml+'</div>'+
+      (team ? '<div class="hlabel">'+esc(g.teams[c.winner].join("・"))+'</div>' : '')+
       '<button class="btn light" id="btn-copy-result" style="margin-top:12px;">結果をコピー</button>';
     var cb=el("btn-copy-result");
     if(cb) cb.addEventListener("click", copyResult);
   }else{
     var cp=c.current;
     hero.innerHTML='<div class="hlabel">▶ 投げる番</div><div class="hname">'+esc(g.players[cp])+'</div>'+
+      (team ? '<div class="hlabel" style="font-size:17px; opacity:1;">投げる人：'+esc(nextMemberName(g, cp))+'</div>' : '')+
       '<div class="hremain">あと <b>'+(50-c.totals[cp])+'</b> 点</div>'+
       (c.missStreak[cp]>0?'<div class="hlabel">ミス '+c.missStreak[cp]+' 回連続中</div>':'');
   }
   var html="";
   g.players.forEach(function(name,i){
     var cls="sb-row"+(i===c.current&&!c.finished?" current":"")+(c.disqualified[i]?" dq":"");
-    html+='<div class="'+cls+'"><span class="sb-name">'+esc(name)+'</span>';
+    html+='<div class="'+cls+'"><span class="sb-name">'+esc(name)+(team?'<span class="sb-members">'+esc(g.teams[i].join("・"))+'</span>':'')+'</span>';
     if(c.finished && i===c.winner) html+='<span class="tag win">🏆 勝者</span>';
     else if(c.disqualified[i]) html+='<span class="tag dq">失格</span>';
     else if(i===c.current && !c.finished) html+='<span class="tag turn">▶ 投げる番</span>';
@@ -522,6 +709,7 @@ function roundsTableHTML(game, readonly){
       var cell=(byRound[r]||{})[p];
       if(!cell){ html+='<td></td>'; continue; }
       var t=cell.t, inner='<span class="sc">'+t.s+'</span><span class="cum">計'+t.totalAfter+'</span>';
+      if(isTeamGame(game)) inner+='<span class="cum">'+esc(memberNameForThrow(game, cell.idx))+'</span>';
       if(t.event==="bust") inner+='<span class="mark bust">バースト</span>';
       if(t.event==="win"||t.event==="lastwin") inner+='<span class="mark win">勝利</span>';
       if(t.event==="dq") inner+='<span class="mark dq">失格</span>';
@@ -579,8 +767,11 @@ function renderHistory(){
   shownItems.forEach(function(h){
     var c=computeGame(h.players.length, h.throws);
     var div=document.createElement("div"); div.className="hist";
-    var scores=h.players.map(function(n,i){ return esc(n)+" "+c.totals[i]+"点"; }).join("／");
-    div.innerHTML='<div class="hist-head"><div class="hist-date">'+fmtDateTime(h.finishedAt)+'</div>'+
+    var team=isTeamGame(h);
+    var scores=h.players.map(function(n,i){
+      return esc(n)+(team ? "（"+esc(h.teams[i].join("・"))+"）" : "")+" "+c.totals[i]+"点";
+    }).join("／");
+    div.innerHTML='<div class="hist-head"><div class="hist-date">'+fmtDateTime(h.finishedAt)+(team ? ' <span class="tag turn">チーム戦</span>' : '')+'</div>'+
       '<div class="hist-win">🏆 '+esc(h.players[c.winner])+'</div><div class="hist-scores">'+scores+'</div></div>';
     var det=document.createElement("div"); det.className="hist-detail"; det.style.overflowX="auto";
     if(expandedHistId===h.id){ det.innerHTML=roundsTableHTML(h, true); } else det.classList.add("hidden");
@@ -611,10 +802,52 @@ el("btn-more-history").addEventListener("click", function(){
 // 1投平均・ミス率は投げ値そのもの（バーストした投げも投げ値のまま）で集計する。
 function computeStats(){
   var byName=Object.create(null), order=[];
+  function ensure(name){
+    if(!byName[name]){ byName[name]={ name:name, games:0, wins:0, exact50:0, throwCount:0, throwSum:0, missCount:0, busts:0, dqs:0 }; order.push(name); }
+    return byName[name];
+  }
   state.history.forEach(function(h){
     var c=computeGame(h.players.length, h.throws);
     // 50点ちょうどで勝利したゲームか（残り1人での勝利 lastwin は含めない）
     var exactWin = c.winner>=0 && c.computed.some(function(t){ return t.event==="win" && t.p===c.winner; });
+    if(isTeamGame(h)){
+      // チーム戦：投げはメンバー個人に集計する（誰の投げかはローテーションで特定）。
+      // バーストは、バーストになった投げを投げた人に数える。
+      // 試合数・勝利数・50点到達はチーム単位の結果をメンバー全員に数える。
+      // チームの失格は個人の「失格」には数えない（失格はチームの結果であり、本人のミスとは限らないため）。
+      // 投げの集計はチームindex単位で持つ：同名メンバーが複数チームにいても混ざらず、
+      // メンバー走査時にそのチーム分だけを加算する（名前キーで試合全体を合算すると二重加算になる）。
+      var teamAgg=h.teams.map(function(){ return Object.create(null); });
+      c.computed.forEach(function(t, idx){
+        var mn=memberNameForThrow(h, idx);
+        var perTeam=teamAgg[t.p];
+        var a=perTeam[mn] || (perTeam[mn]={ count:0, sum:0, miss:0, bust:0 });
+        a.count++;
+        a.sum+=t.s;
+        if(t.s===0) a.miss++;
+        if(t.event==="bust") a.bust++;
+      });
+      // 試合数・勝利数・50点到達は、同じ名前が複数チームに所属していても1試合につき1回だけ数える。
+      var gameCounted=Object.create(null), winCounted=Object.create(null), aggCounted=Object.create(null);
+      h.teams.forEach(function(members, ti){
+        members.forEach(function(name){
+          var s=ensure(name);
+          var aggKey=ti+":"+name;
+          if(!aggCounted[aggKey]){
+            aggCounted[aggKey]=true;
+            var a=teamAgg[ti][name];
+            if(a){ s.throwCount+=a.count; s.throwSum+=a.sum; s.missCount+=a.miss; s.busts+=a.bust; }
+          }
+          if(!gameCounted[name]){ gameCounted[name]=true; s.games++; }
+          if(ti===c.winner && !winCounted[name]){
+            winCounted[name]=true;
+            s.wins++;
+            if(exactWin) s.exact50++;
+          }
+        });
+      });
+      return;
+    }
     // 投げ単位の集計（このゲーム分）
     var throwAgg=h.players.map(function(){ return { count:0, sum:0, miss:0, bust:0 }; });
     c.computed.forEach(function(t){
@@ -625,8 +858,7 @@ function computeStats(){
       if(t.event==="bust") a.bust++;
     });
     h.players.forEach(function(name,i){
-      if(!byName[name]){ byName[name]={ name:name, games:0, wins:0, exact50:0, throwCount:0, throwSum:0, missCount:0, busts:0, dqs:0 }; order.push(name); }
-      var s=byName[name];
+      var s=ensure(name);
       s.games++;
       s.throwCount+=throwAgg[i].count;
       s.throwSum+=throwAgg[i].sum;
@@ -684,13 +916,14 @@ function askScore(score){
   var g=state.currentGame; if(!g) return;
   var pv=previewThrow(score);
   pendingScore=score;
-  var html='<div class="m-title">'+esc(g.players[pv.p])+'さんに '+score+'点で記録しますか？</div>';
+  var who = isTeamGame(g) ? (esc(g.players[pv.p])+'の'+esc(nextMemberName(g, pv.p))+'さん') : (esc(g.players[pv.p])+'さん');
+  var html='<div class="m-title">'+who+'に '+score+'点で記録しますか？</div>';
   html+='<div class="m-preview">記録後の合計 <b>'+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
-  if(pv.event==="bust") html+='<div class="m-warn bust">⚠ 50点を超えるためバーストし、25点に戻ります</div>';
-  if(pv.event==="win") html+='<div class="m-warn win">🏆 50点ちょうどで勝利です！</div>';
-  if(pv.event==="lastwin") html+='<div class="m-warn win">🏆 残り1人になるため勝利です！</div>';
-  if(pv.event==="dq") html+='<div class="m-warn dq">⚠ ミス3回連続で失格になります</div>';
-  else if(score===0 && pv.missStreakAfter===2) html+='<div class="m-warn dq">⚠ ミス2回連続です。次にミスすると失格になります</div>';
+  if(pv.event==="bust") html+='<div class="m-warn bust">⚠ 50点を超えるため'+(isTeamGame(g)?"チームが":"")+'バーストし、25点に戻ります</div>';
+  if(pv.event==="win") html+='<div class="m-warn win">🏆 50点ちょうどで'+(isTeamGame(g)?"チームの":"")+'勝利です！</div>';
+  if(pv.event==="lastwin") html+='<div class="m-warn win">🏆 '+(isTeamGame(g)?"残り1チーム":"残り1人")+'になるため勝利です！</div>';
+  if(pv.event==="dq") html+='<div class="m-warn dq">⚠ ミス3回連続で'+(isTeamGame(g)?"チームが":"")+'失格になります</div>';
+  else if(score===0 && pv.missStreakAfter===2) html+='<div class="m-warn dq">⚠ ミス2回連続です。次にミスすると'+(isTeamGame(g)?"チームが":"")+'失格になります</div>';
   html+='<button class="btn" id="m-ok">記録する</button><button class="btn sub" id="m-cancel">キャンセル</button>';
   openModal(html);
   el("m-ok").addEventListener("click", function(){ confirmScore(); });
@@ -704,13 +937,19 @@ function confirmScore(){
   playRecordFeedback();
   afterThrowsChanged();
 }
+// 履歴エントリの複製（チーム戦は mode/teams も一緒に複製する）
+function historyEntryFrom(g, finishedAt){
+  var e={ id:g.id, players:g.players.slice(), throws:g.throws.map(function(t){ return {p:t.p, s:t.s}; }), finishedAt:finishedAt };
+  if(isTeamGame(g)){ e.mode="team"; e.teams=g.teams.map(function(m){ return m.slice(); }); }
+  return e;
+}
 function afterThrowsChanged(){
   var g=state.currentGame; if(!g) return;
   var c=currentComputed();
   if(!g.historyRemoved){
   if(c.finished && !g.inHistory){
     g.inHistory=true;
-    state.history.push({ id:g.id, players:g.players.slice(), throws:g.throws.map(function(t){return {p:t.p,s:t.s};}), finishedAt:new Date().toISOString() });
+    state.history.push(historyEntryFrom(g, new Date().toISOString()));
   }
   if(!c.finished && g.inHistory){
     // Undo等で勝者が消えたら履歴から取り除く
@@ -720,7 +959,7 @@ function afterThrowsChanged(){
   if(c.finished && g.inHistory){
     // 終了後に修正された場合は履歴側も同期
     state.history=state.history.map(function(h){
-      if(h.id===g.id) return { id:g.id, players:g.players.slice(), throws:g.throws.map(function(t){return {p:t.p,s:t.s};}), finishedAt:h.finishedAt };
+      if(h.id===g.id) return historyEntryFrom(g, h.finishedAt);
       return h;
     });
   }
@@ -754,6 +993,10 @@ function previewEditThrow(score){
 }
 function editWarnings(g, before, sim, score){
   var names=g.players, p=g.throws[editThrowIndex].p;
+  var team=isTeamGame(g);
+  // チーム戦では予告の主語をチーム名にする（例：「この修正で、赤組がバーストし、25点に戻ります」）
+  function subj(n){ return team ? n+"が" : n+"さんが"; }
+  function poss(n){ return team ? n+"の" : n+"さんの"; }
   var warns=[];
   function bustCount(c, i){ var n=0; c.computed.forEach(function(t){ if(t.p===i && t.event==="bust") n++; }); return n; }
   // 勝敗の変化（終了／再開／勝者の交代）
@@ -761,24 +1004,24 @@ function editWarnings(g, before, sim, score){
     var winIdx=-1;
     sim.computed.forEach(function(t,i){ if(t.event==="win") winIdx=i; });
     if(winIdx>=0){
-      if(winIdx===editThrowIndex) warns.push({cls:"win", text:"🏆 50点ちょうどで勝利になります！"});
-      else warns.push({cls:"win", text:"🏆 この修正で、"+names[sim.winner]+"さんが50点ちょうどで勝利し、試合が終了します"});
+      if(winIdx===editThrowIndex) warns.push({cls:"win", text: team ? "🏆 50点ちょうどでチームの勝利になります！" : "🏆 50点ちょうどで勝利になります！"});
+      else warns.push({cls:"win", text:"🏆 この修正で、"+subj(names[sim.winner])+"50点ちょうどで勝利し、試合が終了します"});
     }else{
-      warns.push({cls:"win", text:"🏆 この修正で、"+names[sim.winner]+"さんが残り1人となり勝利し、試合が終了します"});
+      warns.push({cls:"win", text:"🏆 この修正で、"+subj(names[sim.winner])+(team?"残り1チーム":"残り1人")+"となり勝利し、試合が終了します"});
     }
   }else if(before.finished && !sim.finished){
     warns.push({cls:"", text:"この修正で勝者がいなくなり、試合が再開します"});
   }else if(before.finished && sim.finished && before.winner!==sim.winner){
-    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+"さんに変わります"});
+    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+(team?"":"さん")+"に変わります"});
   }
   // 失格の変化（新たに失格／失格の取り消し）
   for(var i=0;i<names.length;i++){
     if(!before.disqualified[i] && sim.disqualified[i]){
       var dqAtEdit = i===p && sim.computed[editThrowIndex] && sim.computed[editThrowIndex].event==="dq";
-      if(dqAtEdit) warns.push({cls:"dq", text:"⚠ ミス3回連続で失格になります"});
-      else warns.push({cls:"dq", text:"⚠ この修正で、"+names[i]+"さんがミス3回連続で失格になります"});
+      if(dqAtEdit) warns.push({cls:"dq", text: team ? "⚠ ミス3回連続でチームが失格になります" : "⚠ ミス3回連続で失格になります"});
+      else warns.push({cls:"dq", text:"⚠ この修正で、"+subj(names[i])+"ミス3回連続で失格になります"});
     }else if(before.disqualified[i] && !sim.disqualified[i]){
-      warns.push({cls:"", text:"この修正で、"+names[i]+"さんの失格が取り消されます"});
+      warns.push({cls:"", text:"この修正で、"+poss(names[i])+"失格が取り消されます"});
     }
   }
   // バーストの変化（プレイヤーごとの発生回数で比較）
@@ -786,17 +1029,17 @@ function editWarnings(g, before, sim, score){
     var bB=bustCount(before, j), bA=bustCount(sim, j);
     if(bA>bB){
       if(j===p && sim.computed[editThrowIndex] && sim.computed[editThrowIndex].event==="bust")
-        warns.push({cls:"bust", text:"⚠ 50点を超えるためバーストし、25点に戻ります"});
+        warns.push({cls:"bust", text: team ? "⚠ 50点を超えるためチームがバーストし、25点に戻ります" : "⚠ 50点を超えるためバーストし、25点に戻ります"});
       else
-        warns.push({cls:"bust", text:"⚠ この修正で、"+names[j]+"さんがバーストし、25点に戻ります"});
+        warns.push({cls:"bust", text:"⚠ この修正で、"+subj(names[j])+"バーストし、25点に戻ります"});
     }else if(bA<bB){
-      warns.push({cls:"", text:"この修正で、"+names[j]+"さんのバーストがなくなります"});
+      warns.push({cls:"", text:"この修正で、"+poss(names[j])+"バーストがなくなります"});
     }
   }
   // 状態の予告：修正した投げでミス2回連続になる場合（試合が続き、本人が失格していないときだけ）
   var mine=sim.computed[editThrowIndex];
   if(score===0 && mine && mine.missStreakAfter===2 && !sim.finished && !sim.disqualified[p]){
-    warns.push({cls:"dq", text:"⚠ ミス2回連続になります。次にミスすると失格になります"});
+    warns.push({cls:"dq", text: team ? "⚠ ミス2回連続になります。次にミスするとチームが失格になります" : "⚠ ミス2回連続になります。次にミスすると失格になります"});
   }
   return warns;
 }
@@ -818,7 +1061,8 @@ function selectEditScore(score){
 function openEditPad(idx){
   editThrowIndex=idx; editSelectedScore=null;
   var g=state.currentGame; var t=g.throws[idx];
-  var html='<div class="m-title">'+esc(g.players[t.p])+'さんの得点を修正</div><div class="m-preview">現在 '+t.s+'点</div><div class="pad-grid" style="margin-top:12px;">';
+  var editTitle = isTeamGame(g) ? (esc(g.players[t.p])+'（'+esc(memberNameForThrow(g, idx))+'）の得点を修正') : (esc(g.players[t.p])+'さんの得点を修正');
+  var html='<div class="m-title">'+editTitle+'</div><div class="m-preview">現在 '+t.s+'点</div><div class="pad-grid" style="margin-top:12px;">';
   for(var i=1;i<=12;i++) html+='<button data-sc="'+i+'" style="min-height:54px;font-size:22px;font-weight:800;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);">'+i+'</button>';
   html+='</div><button class="zero" data-sc="0" style="width:100%;margin-top:8px;min-height:54px;font-size:22px;font-weight:800;border-radius:10px;border:1px solid var(--danger);background:var(--danger-bg);color:var(--danger);">0（ミス）</button>';
   html+='<div id="edit-preview"></div>';
@@ -937,7 +1181,8 @@ el("howto-content").innerHTML =
   '<p><b>バースト：</b>合計が50点を超えたら、25点に戻ります。</p>'+
   '<p><b>失格：</b>ミス（0点）が3回連続すると失格になり、以降の番は飛ばされます。</p>'+
   '<p><b>勝利：</b>合計がちょうど50点になった人の勝ちです。残り1人になった場合も、その人が勝ちです。</p>'+
-  '<p>このアプリでは、得点ボタンをタップして確認ポップアップで「記録する」を押すと、合計・バースト・失格・勝者を自動で計算します。</p></div>';
+  '<p>このアプリでは、得点ボタンをタップして確認ポップアップで「記録する」を押すと、合計・バースト・失格・勝者を自動で計算します。</p>'+
+  '<p><b>チーム戦：</b>セットアップ画面で「チーム戦」を選ぶと、2〜4チーム（各2〜4人）で対戦できます。得点・バースト・失格はチーム単位で数え、メンバーは順番に投げます。</p></div>';
 
 function esc(s){ return String(s).replace(/[&<>"']/g, function(ch){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]; }); }
 
@@ -1005,6 +1250,13 @@ function buildResultText(){
   var g=state.currentGame; if(!g) return "";
   var c=currentComputed();
   if(!c || !c.finished || c.winner<0) return "";
+  if(isTeamGame(g)){
+    var tlines=["モルック記録表（チーム戦）", "勝者："+g.players[c.winner]+"（"+c.totals[c.winner]+"点）"];
+    g.players.forEach(function(n,i){
+      tlines.push(n+"："+c.totals[i]+"点"+(c.disqualified[i]?"（失格）":"")+"（メンバー："+g.teams[i].join("・")+"）");
+    });
+    return tlines.join("\n");
+  }
   var lines=["モルック記録表", "勝者："+g.players[c.winner]+"（"+c.totals[c.winner]+"点）"];
   g.players.forEach(function(n,i){
     lines.push(n+"："+c.totals[i]+"点"+(c.disqualified[i]?"（失格）":""));
