@@ -19,7 +19,10 @@ if (start < 0 || end < 0 || end <= start) {
   process.exit(1);
 }
 const code = html.slice(start, end);
-const computeGame = new Function(code + "\nreturn computeGame;")();
+const api = new Function(code + "\nreturn { computeGame: computeGame, teamMemberIndexAt: teamMemberIndexAt, teamNextMemberIndex: teamNextMemberIndex };")();
+const computeGame = api.computeGame;
+const teamMemberIndexAt = api.teamMemberIndexAt;
+const teamNextMemberIndex = api.teamNextMemberIndex;
 
 let pass = 0, fail = 0;
 function eq(actual, expected, label) {
@@ -87,6 +90,54 @@ function T(list) { return list.map(function (pair) { return { p: pair[0], s: pai
   const r = computeGame(2, T([[0,0],[1,1],[0,0],[1,1],[0,7],[1,1],[0,0]]));
   eq(r.disqualified[0], false, "リセット: 失格にならない");
   eq(r.missStreak[0], 1, "リセット: 得点後のミスは1回目から");
+}
+
+// --- 8. チーム戦：50点ちょうどで勝利（単位＝チーム） ---
+{
+  const r = computeGame(2, T([[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]));
+  eq(r.totals, [50, 20], "チーム50点勝利: 合計");
+  eq(r.winner, 0, "チーム50点勝利: 勝者チーム");
+  eq(r.finished, true, "チーム50点勝利: 終了");
+}
+
+// --- 9. チーム戦：バースト（チーム合計が50を超えたら25に戻る） ---
+{
+  const r = computeGame(2, T([[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,5]]));
+  eq(r.totals[0], 25, "チームバースト: 48+5→25");
+  eq(r.computed[r.computed.length - 1].event, "bust", "チームバースト: イベント");
+}
+
+// --- 10. チーム戦：ミス3連続でチームが失格し、番がスキップされる ---
+{
+  // 3チーム。チーム0が3連続ミスで失格したあと、チーム2の次はチーム0を飛ばしてチーム1の番
+  const r = computeGame(3, T([[0,0],[1,5],[2,5],[0,0],[1,5],[2,5],[0,0],[1,5],[2,5]]));
+  eq(r.disqualified[0], true, "チーム失格: チーム0が失格");
+  eq(r.missStreak[0], 3, "チーム失格: ミス連続はチーム単位で3");
+  eq(r.finished, false, "チーム失格: 2チーム残っているので継続");
+  eq(r.current, 1, "チーム失格: チーム2の次はチーム0を飛ばしてチーム1");
+}
+
+// --- 11. チーム戦：残り1チームになったら勝利 ---
+{
+  const r = computeGame(3, T([[0,0],[1,0],[2,5],[0,0],[1,0],[2,5],[0,0],[1,0]]));
+  eq(r.disqualified, [true, true, false], "チーム残り1: チーム0・1が失格");
+  eq(r.winner, 2, "チーム残り1: 勝者はチーム2");
+  eq(r.finished, true, "チーム残り1: 終了");
+}
+
+// --- 12. チーム戦：メンバーのローテーション（チーム内の投げ回数で順番に回る） ---
+{
+  const teams = [["A", "B"], ["C", "D"]];
+  const throwsList = T([[0, 5], [1, 5], [0, 5], [1, 5], [0, 5]]);
+  // 投げる順：チーム0→チーム1→…、チーム内は A→B→A… / C→D→C…
+  eq(throwsList.map(function (_, i) { return teamMemberIndexAt(teams, throwsList, i); }), [0, 0, 1, 1, 0], "ローテーション: 各投げのメンバーindex");
+  eq(teams[0][teamMemberIndexAt(teams, throwsList, 2)], "B", "ローテーション: チーム0の2投目はB");
+  eq(teamNextMemberIndex(teams, throwsList, 0), 1, "ローテーション: チーム0の次はB(index1)");
+  eq(teamNextMemberIndex(teams, throwsList, 1), 0, "ローテーション: チーム1の次はC(index0)");
+  // メンバー数が違うチーム（3人）でも回る
+  const teams3 = [["A", "B", "C"], ["D", "E"]];
+  const throws3 = T([[0, 1], [1, 1], [0, 1], [1, 1], [0, 1], [1, 1], [0, 1]]);
+  eq(throws3.map(function (_, i) { return teamMemberIndexAt(teams3, throws3, i); }), [0, 0, 1, 1, 2, 0, 0], "ローテーション: 3人チームは A→B→C→A");
 }
 
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
