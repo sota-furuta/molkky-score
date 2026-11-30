@@ -204,6 +204,7 @@
     </div>
     <p class="notice" id="stats-scope"></p>
     <div id="stats-list" style="overflow-x:auto;"></div>
+    <button class="btn sub hidden" id="btn-copy-stats" style="margin-top:12px;">成績をコピー</button>
   </section>
 
   <section id="tab-howto" class="hidden howto">
@@ -692,8 +693,21 @@ function renderBattle(){
     el("btn-undo").disabled=true; return;
   }
   var c=currentComputed();
-  // 「前回の続きです」は、保存済みの進行中ゲームを再開した場合に、進行中だけ出す
-  el("resume-note").classList.toggle("hidden", !(resumedGame && !c.finished));
+  // 「前回の続きです」は、保存済みの進行中ゲームを再開した場合に、進行中だけ出す。
+  // 経過情報（ラウンドと現在のトップ）も添えて、再開直後に状況を思い出せるようにする
+  var showResume = resumedGame && !c.finished;
+  el("resume-note").classList.toggle("hidden", !showResume);
+  if(showResume){
+    var note="前回の続きです";
+    if(g.throws.length>0){
+      var topI=-1;
+      for(var ti=0; ti<g.players.length; ti++){
+        if(!c.disqualified[ti] && (topI<0 || c.totals[ti]>c.totals[topI])) topI=ti;
+      }
+      if(topI>=0) note+="（ラウンド "+c.nextRound+"・現在"+g.players[topI]+(isTeamGame(g)?"":"さん")+"がトップ）";
+    }
+    el("resume-note").textContent=note;
+  }
   el("round-label").textContent = c.finished ? "" : ("ラウンド "+c.nextRound);
   var team=isTeamGame(g);
   if(c.finished){
@@ -943,18 +957,10 @@ function statsGameMatch(h){
 }
 el("stats-period").addEventListener("change", function(){ statsPeriod=this.value; renderStats(); });
 el("stats-mode").addEventListener("change", function(){ statsMode=this.value; renderStats(); });
-function renderStats(){
-  el("stats-period").value=statsPeriod;
-  el("stats-mode").value=statsMode;
-  var box=el("stats-list"), scope=el("stats-scope");
-  if(state.history.length===0){ scope.textContent=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; return; }
-  var games=state.history.filter(statsGameMatch);
-  scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
-  if(games.length===0){ box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; return; }
-  var list=computeStats(statsGameMatch);
-  // 並び替え：見出しタップで列ごとに降順/昇順を切り替える。computeStats の既定順（勝利数→勝率→試合）の上に
-  // 安定ソートするので、同値同士は方向によらず既定順を保つ
-  var sortVal={ games:function(s){ return s.games; }, wins:function(s){ return s.wins; }, winRate:function(s){ return s.winRate; }, perThrow:function(s){ return s.perThrowAvg; }, missRate:function(s){ return s.missRate; }, busts:function(s){ return s.busts; }, dqs:function(s){ return s.dqs; }, exact50:function(s){ return s.exact50; } };
+// 成績リストを現在の並び替え状態（statsSort/statsSortDir）で並び替える。
+// computeStats の既定順（勝利数→勝率→試合）の上に安定ソートするので、同値同士は方向によらず既定順を保つ
+function sortStatsList(list){
+  var sortVal={ games:function(s){ return s.games; }, wins:function(s){ return s.wins; }, winRate:function(s){ return s.winRate; }, throws:function(s){ return s.throwCount; }, perThrow:function(s){ return s.perThrowAvg; }, missRate:function(s){ return s.missRate; }, busts:function(s){ return s.busts; }, dqs:function(s){ return s.dqs; }, exact50:function(s){ return s.exact50; } };
   list.sort(function(a,b){
     if(statsSort==="name"){
       var r=a.name.localeCompare(b.name, "ja");
@@ -964,7 +970,18 @@ function renderStats(){
     var d=valFn(b)-valFn(a);
     return statsSortDir==="desc" ? d : -d;
   });
-  var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["perThrow","1投平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
+  return list;
+}
+function renderStats(){
+  el("stats-period").value=statsPeriod;
+  el("stats-mode").value=statsMode;
+  var box=el("stats-list"), scope=el("stats-scope");
+  if(state.history.length===0){ scope.textContent=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
+  var games=state.history.filter(statsGameMatch);
+  scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
+  if(games.length===0){ box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
+  var list=sortStatsList(computeStats(statsGameMatch));
+  var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["throws","総投げ数"],["perThrow","1投平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
   var html='<table class="rounds"><tr>';
   cols.forEach(function(c){
     var arrow = statsSort===c[0] ? ' <span class="dir">'+(statsSortDir==="desc"?"▼":"▲")+'</span>' : '';
@@ -974,11 +991,13 @@ function renderStats(){
   list.forEach(function(s){
     html+='<tr><td style="font-weight:700; word-break:break-all;">'+esc(s.name)+'</td>'+
       '<td>'+s.games+'</td><td>'+s.wins+'</td><td>'+Math.round(s.winRate)+'%</td>'+
+      '<td>'+s.throwCount+'</td>'+
       '<td>'+s.perThrowAvg.toFixed(1)+'</td><td>'+Math.round(s.missRate)+'%</td>'+
       '<td>'+s.busts+'</td><td>'+s.dqs+'</td><td>'+s.exact50+'</td></tr>';
   });
   html+='</table>';
   box.innerHTML=html;
+  el("btn-copy-stats").classList.remove("hidden");
   box.querySelectorAll("th[data-sort]").forEach(function(th){
     th.addEventListener("click", function(){
       var key=th.getAttribute("data-sort");
@@ -988,6 +1007,30 @@ function renderStats(){
     });
   });
 }
+// 成績のコピー用テキスト（画面と同じ絞り込み・並び順で、表と同じ項目を1人1行にする）
+function buildStatsText(){
+  var games=state.history.filter(statsGameMatch);
+  if(games.length===0) return "";
+  var list=sortStatsList(computeStats(statsGameMatch));
+  var periodLabel={all:"すべて",today:"今日",week:"今週",month:"今月"}[statsPeriod]||"すべて";
+  var modeLabel={all:"すべて",solo:"個人戦",team:"チーム戦"}[statsMode]||"すべて";
+  var lines=["モルック成績（期間："+periodLabel+"／形式："+modeLabel+"／"+games.length+"試合）"];
+  list.forEach(function(s){
+    lines.push(s.name+"："+s.games+"試合・"+s.wins+"勝・勝率"+Math.round(s.winRate)+"%・"+s.throwCount+"投・1投平均"+s.perThrowAvg.toFixed(1)+"・ミス率"+Math.round(s.missRate)+"%・バースト"+s.busts+"・失格"+s.dqs+"・50点到達"+s.exact50);
+  });
+  return lines.join("\n");
+}
+var copyStatsTimer=null;
+function copyStats(){
+  var text=buildStatsText(); if(!text) return;
+  doCopy(text, function(ok){
+    var btn=el("btn-copy-stats"); if(!btn) return;
+    btn.textContent= ok ? "✓ コピーしました" : "コピーできませんでした";
+    if(copyStatsTimer) clearTimeout(copyStatsTimer);
+    copyStatsTimer=setTimeout(function(){ var b=el("btn-copy-stats"); if(b) b.textContent="成績をコピー"; }, 3000);
+  });
+}
+el("btn-copy-stats").addEventListener("click", copyStats);
 
 // ---------- モーダル ----------
 function openModal(html){ el("modal").innerHTML=html; el("overlay").classList.add("open"); }
@@ -1353,20 +1396,23 @@ function buildResultText(){
   });
   return lines.join("\n");
 }
-var copyResetTimer=null;
-function copyResult(){
-  var text=buildResultText(); if(!text) return;
-  function done(ok){
-    var btn=el("btn-copy-result"); if(!btn) return;
-    btn.textContent= ok ? "✓ コピーしました" : "コピーできませんでした";
-    if(copyResetTimer) clearTimeout(copyResetTimer);
-    copyResetTimer=setTimeout(function(){ var b=el("btn-copy-result"); if(b) b.textContent="結果をコピー"; }, 3000);
-  }
+// クリップボードへコピーする共通処理（結果コピー・成績コピーで共用）
+function doCopy(text, done){
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ fallbackCopy(text, done); });
   }else{
     fallbackCopy(text, done);
   }
+}
+var copyResetTimer=null;
+function copyResult(){
+  var text=buildResultText(); if(!text) return;
+  doCopy(text, function(ok){
+    var btn=el("btn-copy-result"); if(!btn) return;
+    btn.textContent= ok ? "✓ コピーしました" : "コピーできませんでした";
+    if(copyResetTimer) clearTimeout(copyResetTimer);
+    copyResetTimer=setTimeout(function(){ var b=el("btn-copy-result"); if(b) b.textContent="結果をコピー"; }, 3000);
+  });
 }
 function fallbackCopy(text, done){
   try{

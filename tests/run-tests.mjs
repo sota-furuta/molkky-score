@@ -140,5 +140,106 @@ function T(list) { return list.map(function (pair) { return { p: pair[0], s: pai
   eq(throws3.map(function (_, i) { return teamMemberIndexAt(teams3, throws3, i); }), [0, 0, 1, 1, 2, 0, 0], "ローテーション: 3人チームは A→B→C→A");
 }
 
+// ---------- computeStats（成績集計）のテスト ----------
+// index.html から isTeamGame / memberNameForThrow / computeStats の実コードを抜き出して検証する。
+// computeStats はグローバルな state.history を読むため、テスト用の state を引数で差し込む。
+function extractFn(name) {
+  const s = html.indexOf("function " + name + "(");
+  if (s < 0) { console.error("FAIL: index.html から " + name + " が見つかりません"); process.exit(1); }
+  const e = html.indexOf("\nfunction ", s + 10);
+  return html.slice(s, e < 0 ? undefined : e);
+}
+const statsCode = ["isTeamGame", "memberNameForThrow", "computeStats"].map(extractFn).join("\n");
+function makeStats(history) {
+  return new Function("state", code + "\n" + statsCode + "\nreturn computeStats;")({ history: history });
+}
+let pass2 = 0, fail2 = 0;
+function eq2(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass2++; }
+  else { fail2++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
+}
+function byName(list, name) { return list.filter(function (s) { return s.name === name; })[0]; }
+function H(players, list, extra) {
+  const h = { players: players, throws: T(list), finishedAt: "2026-11-30T10:00:00.000Z" };
+  if (extra) { Object.keys(extra).forEach(function (k) { h[k] = extra[k]; }); }
+  return h;
+}
+
+// --- S1. 個人戦：50点ちょうどで勝利した人の集計 ---
+{
+  const cs = makeStats([H(["A", "B"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]])])();
+  const a = byName(cs, "A"), b = byName(cs, "B");
+  eq2([a.games, a.wins, a.exact50], [1, 1, 1], "S1: Aの試合/勝利/50点到達");
+  eq2([a.throwCount, a.throwSum, a.perThrowAvg], [5, 50, 10], "S1: Aの投げ数/合計/1投平均");
+  eq2([b.games, b.wins, b.throwCount, b.throwSum], [1, 0, 4, 20], "S1: Bの集計");
+  eq2(cs[0].name, "A", "S1: 並びは勝利数の多いAが先頭");
+}
+
+// --- S2. 個人戦：バーストは投げた人、失格は本人の「失格」に数える ---
+{
+  const cs = makeStats([H(["A", "B", "C"], [[0,12],[1,0],[2,12],[0,12],[1,0],[2,12],[0,12],[1,0],[0,12],[2,12],[0,5],[2,12],[0,1],[2,2]])])();
+  const a = byName(cs, "A"), b = byName(cs, "B"), c = byName(cs, "C");
+  eq2([a.busts, a.throwCount, a.throwSum], [1, 6, 54], "S2: Aのバースト/投げ数/合計（バースト投げも投げ値のまま）");
+  eq2([b.dqs, b.missCount, b.missRate], [1, 3, 100], "S2: Bの失格/ミス数/ミス率");
+  eq2([c.wins, c.exact50], [1, 1], "S2: Cの勝利/50点到達");
+}
+
+// --- S3. 残り1人での勝利は「50点到達」に数えない ---
+{
+  const cs = makeStats([H(["A", "B"], [[0,0],[1,5],[0,0],[1,5],[0,0]])])();
+  const a = byName(cs, "A"), b = byName(cs, "B");
+  eq2([b.wins, b.exact50], [1, 0], "S3: Bは勝利だが50点到達ではない");
+  eq2(a.dqs, 1, "S3: Aの失格");
+}
+
+// --- S4. チーム戦：投げはメンバー個人、勝敗はメンバー全員に数える ---
+{
+  const cs = makeStats([H(["チーム1", "チーム2"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]], { mode: "team", teams: [["A", "B"], ["C", "D"]] })])();
+  const a = byName(cs, "A"), b = byName(cs, "B"), c = byName(cs, "C");
+  eq2([a.games, a.wins, a.exact50], [1, 1, 1], "S4: A（勝ちチーム）の試合/勝利/50点到達");
+  eq2([a.throwCount, a.throwSum], [3, 26], "S4: Aの投げはローテーション分だけ（12,12,2）");
+  eq2([b.throwCount, b.throwSum], [2, 24], "S4: Bの投げ（12,12）");
+  eq2([c.wins, c.throwCount, c.throwSum], [0, 2, 10], "S4: C（負けチーム）の集計");
+}
+
+// --- S5. チーム戦：チームの失格は個人の「失格」に数えない ---
+{
+  const cs = makeStats([H(["チーム1", "チーム2"], [[0,5],[1,0],[0,5],[1,0],[0,5],[1,0]], { mode: "team", teams: [["A", "B"], ["C", "D"]] })])();
+  const a = byName(cs, "A"), c = byName(cs, "C"), d = byName(cs, "D");
+  eq2([c.dqs, d.dqs], [0, 0], "S5: チーム失格でも個人の失格は0");
+  eq2([a.wins, a.exact50], [1, 0], "S5: 残り1チームでの勝利は50点到達に数えない");
+  eq2([c.missCount, d.missCount], [2, 1], "S5: ミスは投げた本人に数える");
+}
+
+// --- S6. 同じ名前が複数チームにいても二重に数えない ---
+{
+  const cs = makeStats([H(["T1", "T2"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]], { mode: "team", teams: [["A", "B"], ["A", "C"]] })])();
+  const a = byName(cs, "A");
+  eq2([a.games, a.wins], [1, 1], "S6: Aの試合/勝利は1試合分だけ");
+  eq2([a.throwCount, a.throwSum], [5, 36], "S6: Aの投げは両チーム分を合算（26+10）");
+}
+
+// --- S7. 絞り込み（filterFn）は対象ゲームだけを集計する ---
+{
+  const g1 = H(["A", "B"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]);
+  const g2 = H(["A", "B"], [[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,2]], { finishedAt: "2026-11-01T10:00:00.000Z" });
+  const all = makeStats([g1, g2])();
+  eq2(byName(all, "B").games, 2, "S7: 絞り込みなしでは2試合");
+  const filtered = makeStats([g1, g2])(function (h) { return h.finishedAt.indexOf("2026-11-30") === 0; });
+  eq2([byName(filtered, "B").games, byName(filtered, "B").wins], [1, 0], "S7: 11/30のゲームだけに絞るとBは1試合0勝");
+}
+
+// --- S8. 既定の並び順（勝利数→勝率→試合数） ---
+{
+  const g1 = H(["A", "B"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]);
+  const g2 = H(["A", "B"], [[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,2]]);
+  const g3 = H(["C", "D"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]);
+  const cs = makeStats([g1, g2, g3])();
+  // C: 1試合1勝（勝率100%）、A・B: 2試合1勝（勝率50%）→ C, A, B の順
+  eq2(cs.map(function (s) { return s.name; }).slice(0, 3), ["C", "A", "B"], "S8: 勝率の高いCが先頭、同率のA・Bは登場順");
+}
+
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
-process.exit(fail > 0 ? 1 : 0);
+console.log("computeStats tests: " + pass2 + " passed, " + fail2 + " failed");
+process.exit(fail + fail2 > 0 ? 1 : 0);
