@@ -240,6 +240,73 @@ function H(players, list, extra) {
   eq2(cs.map(function (s) { return s.name; }).slice(0, 3), ["C", "A", "B"], "S8: 勝率の高いCが先頭、同率のA・Bは登場順");
 }
 
+// ============================================================
+// PWA（Service Worker／マニフェスト／アイコン）の静的チェック
+// ============================================================
+import { existsSync } from "node:fs";
+let pass3 = 0, fail3 = 0;
+function chk(cond, label) {
+  if (cond) { pass3++; } else { fail3++; console.error("FAIL: " + label); }
+}
+const root = join(here, "..");
+
+// --- W1. sw.js があり、構文が通り、要点が入っている ---
+const swPath = join(root, "sw.js");
+chk(existsSync(swPath), "W1: sw.js が存在する");
+if (existsSync(swPath)) {
+  const sw = readFileSync(swPath, "utf8");
+  let syntaxOk = true;
+  try { new Function(sw); } catch (e) { syntaxOk = false; }
+  chk(syntaxOk, "W1: sw.js の構文が正しい");
+  chk(/const VERSION = "[^"]+"/.test(sw), "W1: VERSION が定義されている");
+  chk(sw.includes("caches.open") && sw.includes("addAll"), "W1: プリキャッシュ処理がある");
+  chk(sw.includes('req.mode === "navigate"'), "W1: ページ遷移はネットワーク優先になっている");
+  const assetsBlock = sw.slice(sw.indexOf("const ASSETS"), sw.indexOf("];", sw.indexOf("const ASSETS")));
+  const assetNames = [...assetsBlock.matchAll(/"\.\/([^"]+)"/g)].map((m) => m[1]);
+  chk(assetNames.includes("index.html") && assetNames.includes("manifest.webmanifest"), "W1: ASSETS に本体とマニフェストが含まれる");
+  for (const name of assetNames) {
+    if (name === "") continue;
+    chk(existsSync(join(root, name)), "W1: ASSETS の " + name + " が実在する");
+  }
+}
+
+// --- W2. index.html 側の配線 ---
+chk(html.includes('navigator.serviceWorker.register("sw.js")'), "W2: SW の登録コードがある");
+chk(html.includes('rel="manifest"'), "W2: マニフェストへの link がある");
+chk(html.includes('rel="apple-touch-icon"'), "W2: apple-touch-icon への link がある");
+
+// --- W3. マニフェストとアイコンの実物 ---
+const manPath = join(root, "manifest.webmanifest");
+chk(existsSync(manPath), "W3: manifest.webmanifest が存在する");
+if (existsSync(manPath)) {
+  let man = null;
+  try { man = JSON.parse(readFileSync(manPath, "utf8")); } catch (e) { /* man は null のまま */ }
+  chk(!!man, "W3: マニフェストが JSON として読める");
+  if (man) {
+    chk(man.display === "standalone" && !!man.start_url && !!man.name, "W3: name／start_url／display がある");
+    chk(Array.isArray(man.icons) && man.icons.length >= 1, "W3: アイコンが1件以上ある");
+    for (const icon of man.icons || []) {
+      const p = join(root, icon.src);
+      chk(existsSync(p), "W3: アイコン " + icon.src + " が実在する");
+      if (existsSync(p)) {
+        const buf = readFileSync(p);
+        const isPng = buf.length > 24 && buf[0] === 0x89 && buf[1] === 0x50;
+        const w = isPng ? buf.readUInt32BE(16) : 0;
+        const h = isPng ? buf.readUInt32BE(20) : 0;
+        chk(isPng && icon.sizes === w + "x" + h, "W3: " + icon.src + " の実寸が sizes と一致する（実寸 " + w + "x" + h + "）");
+      }
+    }
+  }
+}
+const appleIcon = join(root, "image.png");
+chk(existsSync(appleIcon), "W3: image.png（apple-touch-icon の実体）が実在する");
+chk(html.includes('rel="apple-touch-icon" href="image.png"'), "W3: apple-touch-icon が image.png を指している");
+if (existsSync(appleIcon)) {
+  const buf = readFileSync(appleIcon);
+  chk(buf.readUInt32BE(16) === 180 && buf.readUInt32BE(20) === 180, "W3: image.png が 180x180");
+}
+
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
 console.log("computeStats tests: " + pass2 + " passed, " + fail2 + " failed");
-process.exit(fail + fail2 > 0 ? 1 : 0);
+console.log("PWA tests: " + pass3 + " passed, " + fail3 + " failed");
+process.exit(fail + fail2 + fail3 > 0 ? 1 : 0);

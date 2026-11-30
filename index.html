@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>モルック記録表（公開版）</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1e7d46">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="モルック記録表">
+<link rel="apple-touch-icon" href="image.png">
 <style>
   :root{
     --bg:#f4f6f4; --surface:#ffffff; --surface2:#eef2ee; --text:#1c2420; --muted:#5c6a61;
@@ -1488,6 +1494,14 @@ if(state.currentGame){
   // 進行中ゲームが無い起動ではセットアップ画面が初期表示になる。
   // showSetup() を通して下部タブも表示する（buildSetup は showSetup 内でも呼ばれる）
   showSetup();
+}
+</script>
+<script>
+// Service Worker: ページ一式を端末に保持し、オフラインでも開けるようにする（記録は localStorage 側）
+if("serviceWorker" in navigator){
+  window.addEventListener("load", function(){
+    navigator.serviceWorker.register("sw.js").catch(function(){});
+  });
 }
 </script>
 </body>
