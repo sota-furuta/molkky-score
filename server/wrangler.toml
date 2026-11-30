@@ -1,0 +1,11 @@
+# モルック記録表（公開版）グループ同期 API
+# デプロイ手順は server/README.md を参照。
+name = "molkky-api"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "molkky-db"
+# ↓は D1 作成後に発行される ID に差し替える（README 手順2）
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

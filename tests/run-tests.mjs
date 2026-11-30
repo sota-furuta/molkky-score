@@ -149,7 +149,7 @@ function extractFn(name) {
   const e = html.indexOf("\nfunction ", s + 10);
   return html.slice(s, e < 0 ? undefined : e);
 }
-const statsCode = ["isTeamGame", "memberNameForThrow", "computeStats"].map(extractFn).join("\n");
+const statsCode = ["isTeamGame", "memberNameForThrow", "computeStats"].map(extractFnSync).join("\n");
 function makeStats(history) {
   return new Function("state", code + "\n" + statsCode + "\nreturn computeStats;")({ history: history });
 }
@@ -241,6 +241,163 @@ function H(players, list, extra) {
 }
 
 // ============================================================
+// グループ同期（純関数）のテスト
+// ============================================================
+const syncStart = html.indexOf("// === SYNC START ===");
+const syncEnd = html.indexOf("// === SYNC END ===");
+if (syncStart < 0 || syncEnd < 0 || syncEnd <= syncStart) {
+  console.error("FAIL: index.html から SYNC 区間が見つかりません");
+  process.exit(1);
+}
+// sanitizeSyncDoc が使う既存の sanitize 系も実コードから切り出して注入する
+function extractFnSync(name) {
+  const start = html.indexOf("function " + name + "(");
+  if (start < 0) throw new Error("function not found: " + name);
+  const end = html.indexOf("\nfunction ", start + 10);
+  return html.slice(start, end < 0 ? undefined : end);
+}
+const syncPrelude = ["sanitizePlayers", "sanitizeThrows", "sanitizeTeams", "sanitizeGame", "sanitizeLastTeams", "uid"].map(extractFnSync).join("\n");
+const syncApi = new Function("var sanitizeDroppedCount = 0;\n" + syncPrelude + "\n" + html.slice(syncStart, syncEnd) + "\nreturn { isValidGroupCode: isValidGroupCode, normalizeGroupCode: normalizeGroupCode, diffDeletedIds: diffDeletedIds, mergeSyncDocs: mergeSyncDocs, buildSyncDoc: buildSyncDoc, sanitizeSyncDoc: sanitizeSyncDoc };")();
+const { isValidGroupCode, normalizeGroupCode, diffDeletedIds, mergeSyncDocs, buildSyncDoc, sanitizeSyncDoc } = syncApi;
+let pass4 = 0, fail4 = 0;
+function eq4(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass4++; } else { fail4++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
+}
+function sG(id, finishedAt) { return { id: id, players: ["A", "B"], throws: [{ p: 0, s: 5 }], finishedAt: finishedAt }; }
+function sCG(id, n) { return { id: id, players: ["A", "B"], throws: Array.from({ length: n }, () => ({ p: 0, s: 5 })) }; }
+function sDOC(hist, opts) {
+  opts = opts || {};
+  return { state: { lastNames: opts.names || [], lastTeams: null, currentGame: opts.cur || null, history: hist }, deletedIds: opts.del || [], updatedAt: opts.at || "2026-12-01T00:00:00.000Z", deviceId: opts.dev || "d1" };
+}
+const T1 = "2026-12-01T10:00:00.000Z", T15 = "2026-12-01T10:30:00.000Z", T2 = "2026-12-01T11:00:00.000Z";
+
+// --- コード検証 ---
+eq4(isValidGroupCode("AB3KMN7XYZ"), true, "SY1: 正しいコード");
+eq4(isValidGroupCode("AB3KMN7XY"), false, "SY1: 9文字は不可");
+eq4(isValidGroupCode("AB3KMN7XYI"), false, "SY1: I は使えない");
+eq4(isValidGroupCode("AB3KMN7XY0"), false, "SY1: 0 は使えない");
+eq4(isValidGroupCode("ab3kmn7xyz"), false, "SY1: 小文字は不可");
+eq4(normalizeGroupCode("ab3k-mn7 xyz"), "AB3KMN7XYZ", "SY1: 正規化（大文字化・記号除去）");
+
+// --- 削除差分 ---
+eq4(diffDeletedIds(["a", "b", "c"], ["a", "c"]), ["b"], "SY2: 消えた id だけ返す");
+eq4(diffDeletedIds([], ["a"]), [], "SY2: 前回が空なら削除なし");
+
+// --- M1. 履歴の union と finishedAt 順 ---
+{
+  const m = mergeSyncDocs(sDOC([sG("g1", "2026-11-30T10:00:00.000Z")], { at: T1 }), sDOC([sG("g2", "2026-11-30T09:00:00.000Z")], { at: T2 }));
+  eq4(m.state.history.map((g) => g.id), ["g2", "g1"], "M1: 両側の履歴が合わさり古い順に並ぶ");
+}
+// --- M2. 墓標：古いdocにだけある試合は復活しない ---
+{
+  const older = sDOC([sG("g1", "2026-11-30T10:00:00.000Z")], { at: T1 });
+  const newer = sDOC([], { at: T2, del: [{ id: "g1", at: T15 }] });
+  eq4(mergeSyncDocs(older, newer).state.history, [], "M2: 削除された試合は残らない");
+}
+// --- M3. 墓標より新しいdocに含まれていれば残る（削除の取り消し） ---
+{
+  const older = sDOC([], { at: T1, del: [{ id: "g1", at: T15 }] });
+  const newer = sDOC([sG("g1", "2026-11-30T10:00:00.000Z")], { at: T2 });
+  eq4(mergeSyncDocs(older, newer).state.history.map((g) => g.id), ["g1"], "M3: 取り消された削除は無効になる");
+}
+// --- M4. 進行中ゲーム：新しい方で終了済みなら新しい方（null）を採用 ---
+{
+  const older = sDOC([], { at: T1, cur: sCG("g9", 3) });
+  const newer = sDOC([sG("g9", "2026-12-01T10:50:00.000Z")], { at: T2, cur: null });
+  eq4(mergeSyncDocs(older, newer).state.currentGame, null, "M4: 終了済みのゲームは進行中に戻らない");
+}
+// --- M5. 同じゲーム同士は投げ数が多い方 ---
+{
+  const a = sDOC([], { at: T1, cur: sCG("g9", 3) });
+  const b = sDOC([], { at: T2, cur: sCG("g9", 5) });
+  eq4(mergeSyncDocs(a, b).state.currentGame.throws.length, 5, "M5: 同一ゲームは進んでいる方");
+}
+// --- M6. 別々の進行中ゲームは投げ数が多い方（古いdocでも） ---
+{
+  const a = sDOC([], { at: T2, cur: sCG("ga", 2) });
+  const b = sDOC([], { at: T1, cur: sCG("gb", 6) });
+  eq4(mergeSyncDocs(a, b).state.currentGame.id, "gb", "M6: 別のゲーム同士でも進んでいる方を残す");
+}
+// --- M7. lastNames は新しい方 ---
+{
+  const a = sDOC([], { at: T1, names: ["古い"] });
+  const b = sDOC([], { at: T2, names: ["新しい"] });
+  eq4(mergeSyncDocs(a, b).state.lastNames, ["新しい"], "M7: 前回入力は新しいdocから");
+}
+// --- M8. buildSyncDoc の形 ---
+{
+  const d = buildSyncDoc({ lastNames: ["A"], lastTeams: null, currentGame: null, history: [sG("g1", "2026-11-30T10:00:00.000Z")] }, [{ id: "gx", at: T1 }], "dev1", T2);
+  eq4([d.state.history.length, d.deletedIds.length, d.updatedAt, d.deviceId], [1, 1, T2, "dev1"], "M8: doc の形がそろう");
+}
+// --- M9. 墓標は300件で頭打ち ---
+{
+  const many = [];
+  for (let i = 0; i < 350; i++) many.push({ id: "t" + i, at: "2026-12-01T00:00:" + String(i % 60).padStart(2, "0") + ".000Z" });
+  const m = mergeSyncDocs(sDOC([], { at: T1, del: many }), sDOC([], { at: T2 }));
+  eq4(m.deletedIds.length, 300, "M9: 墓標は300件に制限される");
+}
+// --- M10. 同じゲーム・同数のタイは新しい方 ---
+{
+  const gA = sCG("g9", 2); gA.throws[0].s = 5;
+  const gB = sCG("g9", 2); gB.throws[0].s = 9;
+  const m = mergeSyncDocs(sDOC([], { at: T1, cur: gA }), sDOC([], { at: T2, cur: gB }));
+  eq4(m.state.currentGame.throws[0].s, 9, "M10: 同一ゲーム同数は新しいdocの内容");
+}
+// --- M11. updatedAt が同値でも履歴は union される ---
+{
+  const m = mergeSyncDocs(sDOC([sG("g1", "2026-11-30T10:00:00.000Z")], { at: T1 }), sDOC([sG("g2", "2026-11-30T11:00:00.000Z")], { at: T1 }));
+  eq4(m.state.history.map((g) => g.id), ["g1", "g2"], "M11: 同時刻のdoc同士でも合わさる");
+}
+// --- M12. 同じ試合の内容が違えば新しい方が勝つ（スコア修正の同期） ---
+{
+  const old1 = sG("g1", "2026-11-30T10:00:00.000Z");
+  const new1 = sG("g1", "2026-11-30T10:00:00.000Z"); new1.throws.push({ p: 1, s: 7 });
+  const m = mergeSyncDocs(sDOC([old1], { at: T1 }), sDOC([new1], { at: T2 }));
+  eq4(m.state.history[0].throws.length, 2, "M12: 同一idは新しいdocの内容が勝つ");
+}
+// --- M13. 新しい方に進行中ゲームがなく、古い方のが未終了なら古い方を残す ---
+{
+  const m = mergeSyncDocs(sDOC([], { at: T1, cur: sCG("g7", 4) }), sDOC([], { at: T2, cur: null }));
+  eq4(m.state.currentGame && m.state.currentGame.id, "g7", "M13: 未終了のゲームは消えない");
+}
+// --- M14. 同一idの墓標が複数あれば最新の at が残る ---
+{
+  const m = mergeSyncDocs(sDOC([], { at: T1, del: [{ id: "gx", at: T1 }] }), sDOC([], { at: T2, del: [{ id: "gx", at: T2 }] }));
+  eq4(m.deletedIds, [{ id: "gx", at: T2 }], "M14: 墓標はidごとに最新だけ残る");
+}
+// --- M15. 特殊な id（__proto__ 等）でもマージが崩れない ---
+{
+  const evil = sG("__proto__", "2026-11-30T10:00:00.000Z");
+  const m = mergeSyncDocs(sDOC([evil], { at: T1 }), sDOC([], { at: T2 }));
+  eq4(m.state.history.map((g) => g.id), ["__proto__"], "M15: __proto__ という id の試合も消えない");
+  const m2 = mergeSyncDocs(sDOC([sG("toString", "2026-11-30T10:00:00.000Z")], { at: T1 }), sDOC([], { at: T2, del: [] }));
+  eq4(m2.state.history.length, 1, "M15: toString という id でも墓標判定が誤らない");
+}
+// --- S1. sanitizeSyncDoc（受信docの整形） ---
+{
+  const bad = {
+    state: { lastNames: ["A", 5], lastTeams: null, currentGame: 5, history: [sG("g1", "2026-11-30T10:00:00.000Z"), { id: "bad" }] },
+    deletedIds: [{ id: "gx", at: "ZZZZ" }, { id: "gy", at: T1 }],
+    updatedAt: "not-a-date",
+    deviceId: 42,
+  };
+  const clean = sanitizeSyncDoc(bad);
+  eq4(clean.state.currentGame, null, "S1: 壊れた currentGame は null になる");
+  eq4(clean.state.history.map((g) => g.id), ["g1"], "S1: 壊れた履歴は落ち、正しいものだけ残る");
+  eq4(clean.state.lastNames, ["A"], "S1: 名前は文字列だけ残る");
+  eq4(clean.deletedIds, [{ id: "gy", at: T1 }], "S1: 日時でない墓標は除去される");
+  eq4(clean.updatedAt, "1970-01-01T00:00:00.000Z", "S1: updatedAt が日時でなければ 1970 に落ちる");
+  eq4(clean.deviceId, "", "S1: deviceId が文字列でなければ空になる");
+  eq4(sanitizeSyncDoc(null).state.history, [], "S1: doc が null でも落ちない");
+  eq4(sanitizeSyncDoc({ state: [], deletedIds: "x", updatedAt: T1 }).deletedIds, [], "S1: deletedIds が配列でなければ空になる");
+  const lt = sanitizeSyncDoc({ state: { lastNames: [], lastTeams: { names: ["T1", "T2"], members: [["a", "b"], ["c", "d"]] }, currentGame: null, history: [] }, deletedIds: [], updatedAt: T1 });
+  eq4(lt.state.lastTeams.names, ["T1", "T2"], "S1: 正しい lastTeams はそのまま通る");
+  const ltBad = sanitizeSyncDoc({ state: { lastNames: [], lastTeams: { names: ["T1"], members: [] }, currentGame: null, history: [] }, deletedIds: [], updatedAt: T1 });
+  eq4(ltBad.state.lastTeams, null, "S1: 壊れた lastTeams は null になる");
+}
+
+// ============================================================
 // PWA（Service Worker／マニフェスト／アイコン）の静的チェック
 // ============================================================
 import { existsSync } from "node:fs";
@@ -308,5 +465,6 @@ if (existsSync(appleIcon)) {
 
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
 console.log("computeStats tests: " + pass2 + " passed, " + fail2 + " failed");
+console.log("sync tests: " + pass4 + " passed, " + fail4 + " failed");
 console.log("PWA tests: " + pass3 + " passed, " + fail3 + " failed");
-process.exit(fail + fail2 + fail3 > 0 ? 1 : 0);
+process.exit(fail + fail2 + fail3 + fail4 > 0 ? 1 : 0);
