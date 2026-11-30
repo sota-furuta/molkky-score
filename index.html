@@ -79,6 +79,12 @@
   .mark.bust{color:var(--warn);} .mark.win{color:var(--accent);} .mark.dq{color:var(--danger);}
   /* history */
   .chips{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;}
+  .stats-filters{display:flex; gap:10px; margin:0 0 10px;}
+  .stats-filters label{flex:1; margin:0;}
+  .stats-filters label span{font-size:13px; color:var(--muted); display:block; margin-bottom:4px;}
+  .stats-filters select{font-size:15px; padding:8px;}
+  #stats-list th[data-sort]{cursor:pointer;}
+  #stats-list th .dir{color:var(--accent);}
   .chip{min-height:48px; padding:8px 14px; border-radius:999px; border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:14px; font-weight:700; cursor:pointer;}
   .chip.active{background:var(--accent); color:var(--accent-text); border-color:var(--accent);}
   .hist{border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:10px; background:var(--surface);}
@@ -178,13 +184,24 @@
 
   <section id="tab-stats" class="hidden">
     <h2>成績</h2>
-    <p class="notice">過去のゲームから、プレイヤーごとの成績を集計しています（チーム戦を含みます）。チーム戦の試合数・勝利数・50点到達は、所属メンバー全員に数えています。チームの失格は個人の失格には数えていません。</p>
-    <label>期間</label>
-    <div class="chips" id="stats-period-chips"></div>
-    <label>形式</label>
-    <div class="chips" id="stats-mode-chips"></div>
-    <label>並び替え</label>
-    <div class="chips" id="stats-sort-chips"></div>
+    <p class="notice">過去のゲームから、プレイヤーごとの成績を集計しています（チーム戦を含みます）。チーム戦の試合数・勝利数・50点到達は、所属メンバー全員に数えています。チームの失格は個人の失格には数えていません。列の見出しをタップすると並び替えできます。</p>
+    <div class="stats-filters">
+      <label><span>期間</span>
+        <select id="stats-period">
+          <option value="all">すべて</option>
+          <option value="today">今日</option>
+          <option value="week">今週</option>
+          <option value="month">今月</option>
+        </select>
+      </label>
+      <label><span>形式</span>
+        <select id="stats-mode">
+          <option value="all">すべて</option>
+          <option value="solo">個人戦</option>
+          <option value="team">チーム戦</option>
+        </select>
+      </label>
+    </div>
     <p class="notice" id="stats-scope"></p>
     <div id="stats-list" style="overflow-x:auto;"></div>
   </section>
@@ -405,7 +422,7 @@ function uid(){ return "g"+Date.now().toString(36)+Math.floor(Math.random()*1000
 // ---------- DOM ----------
 function el(id){ return document.getElementById(id); }
 var currentTab="battle";
-var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null, statsPeriod="all", statsMode="all", statsSort="wins";
+var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null, statsPeriod="all", statsMode="all", statsSort="wins", statsSortDir="desc";
 var histVisibleCount=10; // 履歴の段階表示：初期表示件数
 var resumedGame=false; // 起動時に保存済みの進行中ゲームを再開したかどうか（「前回の続きです」用）
 
@@ -924,48 +941,36 @@ function statsGameMatch(h){
   var nextMonday=new Date(monday); nextMonday.setDate(nextMonday.getDate()+7);
   return d>=monday && d<nextMonday;
 }
-function buildStatsChips(){
-  var periods=[["all","すべて"],["today","今日"],["week","今週"],["month","今月"]];
-  var pc=el("stats-period-chips"); pc.innerHTML="";
-  periods.forEach(function(p){
-    var b=document.createElement("button");
-    b.className="chip"+(statsPeriod===p[0]?" active":"");
-    b.textContent=p[1];
-    b.addEventListener("click", function(){ statsPeriod=p[0]; renderStats(); });
-    pc.appendChild(b);
-  });
-  var modes=[["all","すべて"],["solo","個人戦"],["team","チーム戦"]];
-  var mc=el("stats-mode-chips"); mc.innerHTML="";
-  modes.forEach(function(m){
-    var b=document.createElement("button");
-    b.className="chip"+(statsMode===m[0]?" active":"");
-    b.textContent=m[1];
-    b.addEventListener("click", function(){ statsMode=m[0]; renderStats(); });
-    mc.appendChild(b);
-  });
-  var sorts=[["wins","勝利数"],["winRate","勝率"],["games","試合"],["perThrow","1投平均"],["exact50","50点到達"]];
-  var sc=el("stats-sort-chips"); sc.innerHTML="";
-  sorts.forEach(function(s){
-    var b=document.createElement("button");
-    b.className="chip"+(statsSort===s[0]?" active":"");
-    b.textContent=s[1];
-    b.addEventListener("click", function(){ statsSort=s[0]; renderStats(); });
-    sc.appendChild(b);
-  });
-}
+el("stats-period").addEventListener("change", function(){ statsPeriod=this.value; renderStats(); });
+el("stats-mode").addEventListener("change", function(){ statsMode=this.value; renderStats(); });
 function renderStats(){
-  buildStatsChips();
+  el("stats-period").value=statsPeriod;
+  el("stats-mode").value=statsMode;
   var box=el("stats-list"), scope=el("stats-scope");
   if(state.history.length===0){ scope.textContent=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; return; }
   var games=state.history.filter(statsGameMatch);
   scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
   if(games.length===0){ box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; return; }
   var list=computeStats(statsGameMatch);
-  // 並び替え：computeStats の既定順（勝利数→勝率→試合）の上に安定ソートするので、同値同士は既定順を保つ
-  var sortVal={ wins:function(s){ return s.wins; }, winRate:function(s){ return s.winRate; }, games:function(s){ return s.games; }, perThrow:function(s){ return s.perThrowAvg; }, exact50:function(s){ return s.exact50; } };
-  var valFn=sortVal[statsSort]||sortVal.wins;
-  list.sort(function(a,b){ return valFn(b)-valFn(a); });
-  var html='<table class="rounds"><tr><th>プレイヤー</th><th>試合</th><th>勝利数</th><th>勝率</th><th>1投平均</th><th>ミス率</th><th>バースト</th><th>失格</th><th>50点到達</th></tr>';
+  // 並び替え：見出しタップで列ごとに降順/昇順を切り替える。computeStats の既定順（勝利数→勝率→試合）の上に
+  // 安定ソートするので、同値同士は方向によらず既定順を保つ
+  var sortVal={ games:function(s){ return s.games; }, wins:function(s){ return s.wins; }, winRate:function(s){ return s.winRate; }, perThrow:function(s){ return s.perThrowAvg; }, missRate:function(s){ return s.missRate; }, busts:function(s){ return s.busts; }, dqs:function(s){ return s.dqs; }, exact50:function(s){ return s.exact50; } };
+  list.sort(function(a,b){
+    if(statsSort==="name"){
+      var r=a.name.localeCompare(b.name, "ja");
+      return statsSortDir==="asc" ? r : -r;
+    }
+    var valFn=sortVal[statsSort]||sortVal.wins;
+    var d=valFn(b)-valFn(a);
+    return statsSortDir==="desc" ? d : -d;
+  });
+  var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["perThrow","1投平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
+  var html='<table class="rounds"><tr>';
+  cols.forEach(function(c){
+    var arrow = statsSort===c[0] ? ' <span class="dir">'+(statsSortDir==="desc"?"▼":"▲")+'</span>' : '';
+    html+='<th data-sort="'+c[0]+'">'+c[1]+arrow+'</th>';
+  });
+  html+='</tr>';
   list.forEach(function(s){
     html+='<tr><td style="font-weight:700; word-break:break-all;">'+esc(s.name)+'</td>'+
       '<td>'+s.games+'</td><td>'+s.wins+'</td><td>'+Math.round(s.winRate)+'%</td>'+
@@ -974,6 +979,14 @@ function renderStats(){
   });
   html+='</table>';
   box.innerHTML=html;
+  box.querySelectorAll("th[data-sort]").forEach(function(th){
+    th.addEventListener("click", function(){
+      var key=th.getAttribute("data-sort");
+      if(statsSort===key){ statsSortDir = statsSortDir==="desc" ? "asc" : "desc"; }
+      else { statsSort=key; statsSortDir = key==="name" ? "asc" : "desc"; }
+      renderStats();
+    });
+  });
 }
 
 // ---------- モーダル ----------
