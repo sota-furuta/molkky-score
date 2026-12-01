@@ -97,8 +97,9 @@
   .hist-body{overflow:auto; max-height:30vh;}
   .hist-body table.rounds td button.cell{min-height:40px;}
   /* 次の投げ手の表示：投擲場所からチラッと見ても分かるよう、記録直後に画面中央へ大きく一瞬だけ出す */
-  #next-banner{position:fixed; top:50%; left:50%; transform:translate(-50%,-50%) scale(.92); z-index:60; background:var(--accent); color:#fff; font-size:30px; font-weight:800; padding:18px 26px; border-radius:16px; box-shadow:0 6px 24px rgba(0,0,0,.35); opacity:0; pointer-events:none; transition:opacity .25s, transform .25s; max-width:92vw; text-align:center; line-height:1.3; overflow-wrap:anywhere;}
+  #next-banner{position:fixed; top:50%; left:50%; transform:translate(-50%,-50%) scale(.92); z-index:60; background:var(--accent); color:#fff; font-size:30px; font-weight:800; padding:18px 26px; border-radius:16px; box-shadow:0 6px 24px rgba(0,0,0,.35); opacity:0; pointer-events:none; transition:opacity .25s, transform .25s; width:92vw; text-align:center; line-height:1.3; overflow-wrap:anywhere;}
   #next-banner.show{opacity:1; transform:translate(-50%,-50%) scale(1);}
+  #next-banner .nb-sub{display:block; font-size:22px; font-weight:700; margin-top:2px;}
   @keyframes turnflash{0%{box-shadow:0 0 0 3px var(--accent);}100%{box-shadow:0 0 0 0 transparent;}}
   .hero.turn-flash{animation:turnflash .7s ease-out;}
   .hist-body table.rounds tr:first-child th{position:sticky; top:0; z-index:2;}
@@ -931,9 +932,18 @@ function render(){
   updateWakeLock();
 }
 var lastThrowCount=-1, lastThrowerKey=null, nextBannerTimer=null;
-function showNextBanner(text){
+function showNextBanner(text, subText){
   var b=el("next-banner"); if(!b) return;
-  b.textContent=text;
+  b.textContent="";
+  var main=document.createElement("span");
+  main.textContent=text;
+  b.appendChild(main);
+  if(subText){
+    var sub=document.createElement("span");
+    sub.className="nb-sub";
+    sub.textContent=subText;
+    b.appendChild(sub);
+  }
   b.classList.add("show");
   if(nextBannerTimer) clearTimeout(nextBannerTimer);
   nextBannerTimer=setTimeout(function(){ b.classList.remove("show"); }, 2000);
@@ -994,7 +1004,8 @@ function renderBattle(){
   // 表示中のバナーが古くなるケース（Undo・修正で投げ手が変わった・試合が終わった）では即座に消す
   if(c.finished || g.throws.length<lastThrowCount || (g.throws.length===lastThrowCount && lastThrowerKey!==null && throwerKey!==lastThrowerKey)) hideNextBanner();
   if(lastThrowCount>=0 && g.throws.length>lastThrowCount && !c.finished && throwerKey!==lastThrowerKey){
-    showNextBanner(team ? ("次は "+nextMemberName(g, c.current)+"（"+g.players[c.current]+"）") : ("次は "+g.players[c.current]));
+    if(team) showNextBanner("次は "+nextMemberName(g, c.current), "（"+g.players[c.current]+"）");
+    else showNextBanner("次は "+g.players[c.current]);
   }
   if(lastThrowerKey!==null && lastThrowerKey!=="finished" && throwerKey!==lastThrowerKey && !c.finished){
     hero.classList.remove("turn-flash"); void hero.offsetWidth; hero.classList.add("turn-flash");
