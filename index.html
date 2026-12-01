@@ -96,6 +96,11 @@
   .kpi-value small{font-size:11px; font-weight:700;}
   .hist-body{overflow:auto; max-height:30vh;}
   .hist-body table.rounds td button.cell{min-height:40px;}
+  /* 次の投げ手バナー：投擲場所からチラッと見ても分かるよう、記録直後に大きく一瞬だけ出す */
+  #next-banner{position:fixed; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translate(-50%,-10px); z-index:60; background:var(--accent); color:#fff; font-size:26px; font-weight:800; padding:14px 22px; border-radius:14px; box-shadow:0 6px 24px rgba(0,0,0,.35); opacity:0; pointer-events:none; transition:opacity .25s, transform .25s; max-width:92vw; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  #next-banner.show{opacity:1; transform:translate(-50%,0);}
+  @keyframes turnflash{0%{box-shadow:0 0 0 3px var(--accent);}100%{box-shadow:0 0 0 0 transparent;}}
+  .hero.turn-flash{animation:turnflash .7s ease-out;}
   .hist-body table.rounds tr:first-child th{position:sticky; top:0; z-index:2;}
   .hist-body table.rounds th:first-child{position:sticky; left:0; z-index:1;}
   .hist-body table.rounds tr:first-child th:first-child{z-index:3;}
@@ -175,6 +180,7 @@
       <button class="chip" id="mode-solo">個人戦</button>
       <button class="chip" id="mode-team">チーム戦</button>
     </div>
+    <div id="name-chips"></div>
     <div id="setup-solo">
       <label for="player-count">プレイヤー人数</label>
       <select id="player-count"></select>
@@ -195,6 +201,8 @@
 <div id="view-main" class="wrap hidden">
   <p class="storage-note" id="storage-note-main">※この環境では記録を保存できないため、開いている間だけの記録になります</p>
   <p class="storage-note" id="sanitize-note-main"></p>
+
+  <div id="next-banner"></div>
 
   <section id="tab-battle">
     <p class="notice hidden" id="resume-note" style="font-weight:700;">前回の続きです</p>
@@ -504,6 +512,54 @@ function showSanitizeNote(){
 
 // ---------- セットアップ ----------
 var setupMode="solo"; // "solo"=個人戦 / "team"=チーム戦（既定は個人戦）
+var setupNameTarget=null; // 名前チップの入力先（最後にフォーカスした名前欄。チップを押すたびに次の欄へ進む）
+// これまで使った名前を新しい順に集める（履歴→前回の名前の順）。既定名は除く
+function recentNames(){
+  var seen=Object.create(null), out=[];
+  function add(nm){ if(nm && !isDefaultName(nm) && !isDefaultTeamName(nm) && !seen[nm]){ seen[nm]=1; out.push(nm); } }
+  for(var i=state.history.length-1;i>=0;i--){
+    var h=state.history[i];
+    (h.players||[]).forEach(add);
+    if(h.teams) h.teams.forEach(function(ms){ ms.forEach(add); });
+    if(out.length>=16) break;
+  }
+  state.lastNames.forEach(add);
+  if(state.lastTeams){ state.lastTeams.names.forEach(add); state.lastTeams.members.forEach(function(ms){ ms.forEach(add); }); }
+  return out.slice(0,16);
+}
+// セットアップ画面の名前チップ：タップするだけで名前欄に入るので、毎回キーボードで打たなくてよい。
+// 既にどこかの欄に入っている名前はチップに出さない（重複入力の防止）
+function renderNameChips(){
+  var box=el("name-chips"); if(!box) return;
+  var container = setupMode==="solo" ? el("name-fields") : el("team-fields");
+  var used=Object.create(null);
+  if(container) container.querySelectorAll("input.nm-in").forEach(function(inp){ var v=inp.value.trim(); if(v) used[v]=1; });
+  var names=recentNames().filter(function(nm){ return !used[nm]; });
+  if(names.length===0){ box.innerHTML=""; return; }
+  var html='<p class="notice" style="margin:6px 0 6px; font-weight:700;">これまでの名前 <span style="font-weight:400; font-size:12px; color:var(--muted);">タップで入力できます</span></p><div class="chips" style="margin-bottom:4px;">';
+  names.forEach(function(nm){ html+='<button class="chip" data-name="'+esc(nm)+'">'+esc(nm)+'</button>'; });
+  box.innerHTML=html+'</div>';
+  box.querySelectorAll("[data-name]").forEach(function(b){
+    b.addEventListener("click", function(){ fillNameFromChip(b.getAttribute("data-name")); });
+  });
+}
+function fillNameFromChip(name){
+  var container = setupMode==="solo" ? el("name-fields") : el("team-fields");
+  if(!container) return;
+  var inputs=Array.prototype.slice.call(container.querySelectorAll("input.nm-in"));
+  if(inputs.length===0) return;
+  var target=null;
+  if(setupNameTarget && inputs.indexOf(setupNameTarget)>=0) target=setupNameTarget;
+  if(!target){ for(var i=0;i<inputs.length;i++){ if(inputs[i].value.trim()===""){ target=inputs[i]; break; } } }
+  if(!target) target=inputs[0];
+  // 既にどこかの欄に入っている名前は入れない（手入力で残ったチップ経由の重複入力を防ぐ）
+  for(var d=0;d<inputs.length;d++){ if(inputs[d].value.trim()===name) return; }
+  target.value=name;
+  target.dispatchEvent(new Event("input",{bubbles:true}));
+  var idx=inputs.indexOf(target);
+  setupNameTarget = idx+1<inputs.length ? inputs[idx+1] : null;
+  renderNameChips();
+}
 var teamMemberCounts=[2,2,2,2]; // チームごとのメンバー人数（セットアップ編集中の状態）
 function buildSetup(){
   var sel=el("player-count");
@@ -531,6 +587,7 @@ function renderModeToggle(){
 }
 function setSetupMode(m){
   setupMode=m;
+  setupNameTarget=null;
   renderModeToggle();
   if(m==="solo") buildNameFields(); else buildTeamFields();
 }
@@ -550,12 +607,15 @@ function buildNameFields(){
     var prev = i<typed.length ? typed[i] : state.lastNames[i];
     inp.value = (prev && !isDefaultName(prev)) ? prev : "";
     inp.id="name-"+i;
-    (function(idx){ inp.addEventListener("input", function(){ updateNameStats(); }); })(i);
+    inp.classList.add("nm-in");
+    inp.addEventListener("focus", function(){ setupNameTarget=this; });
+    (function(idx){ inp.addEventListener("input", function(){ updateNameStats(); renderNameChips(); }); })(i);
     box.appendChild(inp);
     var stat=document.createElement("div"); stat.className="name-stat"; stat.id="stat-"+i;
     box.appendChild(stat);
   }
   updateNameStats();
+  renderNameChips();
 }
 // セットアップ画面：入力中の名前の戦績を成績タブと同じ集計（computeStats）から1行で出す。
 // 履歴にない名前・空欄では何も出さない。
@@ -597,6 +657,9 @@ function buildTeamFields(){
     var lab=document.createElement("label"); lab.textContent="チーム"+(i+1); block.appendChild(lab);
     var tinp=document.createElement("input"); tinp.type="text"; tinp.maxLength=20;
     tinp.placeholder="チーム"+(i+1); tinp.id="tname-"+i;
+    tinp.classList.add("nm-in");
+    tinp.addEventListener("focus", function(){ setupNameTarget=this; });
+    tinp.addEventListener("input", function(){ renderNameChips(); });
     var prevT = typedNames[i]!==null && typedNames[i]!==undefined ? typedNames[i]
       : (state.lastTeams && state.lastTeams.names[i] && !isDefaultTeamName(state.lastTeams.names[i]) ? state.lastTeams.names[i] : "");
     tinp.value=prevT||"";
@@ -607,10 +670,12 @@ function buildTeamFields(){
       var mlab=document.createElement("label"); mlab.textContent="メンバー"+(j+1); block.appendChild(mlab);
       var minp=document.createElement("input"); minp.type="text"; minp.maxLength=20;
       minp.placeholder="プレイヤー"+counter; minp.id="mname-"+i+"-"+j;
+      minp.classList.add("nm-in");
+      minp.addEventListener("focus", function(){ setupNameTarget=this; });
       var prevM = (typedMembers[i] && typedMembers[i][j]!==null && typedMembers[i][j]!==undefined) ? typedMembers[i][j]
         : (state.lastTeams && state.lastTeams.members[i] && state.lastTeams.members[i][j] && !isDefaultName(state.lastTeams.members[i][j]) ? state.lastTeams.members[i][j] : "");
       minp.value=prevM||"";
-      (function(inp){ inp.addEventListener("input", function(){ updateMemberStats(); }); })(minp);
+      (function(inp){ inp.addEventListener("input", function(){ updateMemberStats(); renderNameChips(); }); })(minp);
       block.appendChild(minp);
       var mstat=document.createElement("div"); mstat.className="name-stat"; mstat.id="mstat-"+i+"-"+j;
       block.appendChild(mstat);
@@ -630,6 +695,7 @@ function buildTeamFields(){
     box.appendChild(block);
   }
   updateMemberStats();
+  renderNameChips();
 }
 // チーム戦セットアップ：メンバー名欄の下に、その名前の戦績を個人戦と同じ集計・文言で出す。
 function updateMemberStats(){
@@ -745,9 +811,24 @@ function render(){
   if(currentTab==="stats") renderStats();
   updateWakeLock();
 }
+var lastThrowCount=-1, lastThrowerKey=null, nextBannerTimer=null;
+function showNextBanner(text){
+  var b=el("next-banner"); if(!b) return;
+  b.textContent=text;
+  b.classList.add("show");
+  if(nextBannerTimer) clearTimeout(nextBannerTimer);
+  nextBannerTimer=setTimeout(function(){ b.classList.remove("show"); }, 2000);
+}
+function hideNextBanner(){
+  var b=el("next-banner"); if(!b) return;
+  b.classList.remove("show");
+  if(nextBannerTimer){ clearTimeout(nextBannerTimer); nextBannerTimer=null; }
+}
 function renderBattle(){
   var g=state.currentGame, hero=el("hero"), sb=el("scoreboard");
   if(!g){
+    lastThrowCount=-1; lastThrowerKey=null;
+    hideNextBanner();
     el("resume-note").classList.add("hidden");
     el("round-label").textContent="";
     el("battle-history").innerHTML="";
@@ -788,6 +869,18 @@ function renderBattle(){
       '<div class="hremain">あと <b>'+(50-c.totals[cp])+'</b> 点</div>'+
       (c.missStreak[cp]>0?'<div class="hlabel">ミス '+c.missStreak[cp]+' 回連続中</div>':'');
   }
+  // 投げる人の交代の気づきにくさ対策：新しい投げが記録されて投げ手が替わったら、
+  // 投擲場所からでも見える大きなバナーを一瞬出す。交代そのものはヒーローの枠の光でも知らせる
+  var throwerKey = c.finished ? "finished" : (c.current + ":" + (team ? nextMemberName(g, c.current) : ""));
+  // 表示中のバナーが古くなるケース（Undo・修正で投げ手が変わった・試合が終わった）では即座に消す
+  if(c.finished || g.throws.length<lastThrowCount || (g.throws.length===lastThrowCount && lastThrowerKey!==null && throwerKey!==lastThrowerKey)) hideNextBanner();
+  if(lastThrowCount>=0 && g.throws.length>lastThrowCount && !c.finished && throwerKey!==lastThrowerKey){
+    showNextBanner(team ? ("次は "+nextMemberName(g, c.current)+"さん（"+g.players[c.current]+"）") : ("次は "+g.players[c.current]+"さん"));
+  }
+  if(lastThrowerKey!==null && lastThrowerKey!=="finished" && throwerKey!==lastThrowerKey && !c.finished){
+    hero.classList.remove("turn-flash"); void hero.offsetWidth; hero.classList.add("turn-flash");
+  }
+  lastThrowCount=g.throws.length; lastThrowerKey=throwerKey;
   var html="";
   g.players.forEach(function(name,i){
     var cls="sb-row"+(i===c.current&&!c.finished?" current":"")+(c.disqualified[i]?" dq":"");
