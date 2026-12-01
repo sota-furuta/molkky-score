@@ -95,6 +95,7 @@
   .kpi-value{font-size:19px; font-weight:800; color:var(--accent); margin-top:2px; white-space:nowrap;}
   .kpi-value small{font-size:11px; font-weight:700;}
   .hist-body{overflow:auto; max-height:30vh;}
+  .hist-body table.rounds td button.cell{min-height:40px;}
   .hist-body table.rounds tr:first-child th{position:sticky; top:0; z-index:2;}
   .hist-body table.rounds th:first-child{position:sticky; left:0; z-index:1;}
   .hist-body table.rounds tr:first-child th:first-child{z-index:3;}
@@ -207,12 +208,6 @@
     </div>
   </section>
 
-  <section id="tab-rounds" class="hidden">
-    <h2>現在のゲーム</h2>
-    <p class="notice">ラウンドごとの得点表です。得点をタップすると修正できます。</p>
-    <div id="rounds-container" style="overflow-x:auto;"></div>
-  </section>
-
   <section id="tab-history" class="hidden">
     <h2>過去のゲーム</h2>
     <div class="chips" id="date-chips"></div>
@@ -304,7 +299,6 @@
 <!-- 下部タブ -->
 <nav class="tabbar hidden" id="tabbar">
   <button data-tab="battle" class="active">対戦</button>
-  <button data-tab="rounds">現在のゲーム</button>
   <button data-tab="history">過去のゲーム</button>
   <button data-tab="stats">成績</button>
   <button data-tab="howto">遊び方</button>
@@ -713,7 +707,7 @@ function switchTab(tab){
   // 進行中ゲームが存在しないときは、空の対戦画面を出さずセットアップへ直行する
   if(tab==="battle" && !state.currentGame){ showSetup(); return; }
   currentTab=tab;
-  ["battle","rounds","history","stats","howto","settings"].forEach(function(t){
+  ["battle","history","stats","howto","settings"].forEach(function(t){
     el("tab-"+t).classList.toggle("hidden", t!==tab);
   });
   var btns=el("tabbar").querySelectorAll("button");
@@ -747,7 +741,6 @@ function render(){
   el("pad").classList.toggle("hidden", !showPad);
   el("view-main").classList.toggle("pad-shown", !!showPad);
   if(currentTab==="battle") renderBattle();
-  if(currentTab==="rounds") renderRounds();
   if(currentTab==="history") renderHistory();
   if(currentTab==="stats") renderStats();
   updateWakeLock();
@@ -811,6 +804,9 @@ function renderBattle(){
   el("battle-history").innerHTML=battleHistoryHTML(g);
   var hb=el("battle-history").querySelector(".hist-body");
   if(hb) hb.scrollTop=hb.scrollHeight;
+  el("battle-history").querySelectorAll("[data-edit]").forEach(function(b){
+    b.addEventListener("click", function(){ openEditPad(parseInt(b.getAttribute("data-edit"),10)); });
+  });
   el("btn-undo").disabled = g.throws.length===0;
 }
 function backToSetup(){ showSetup(); }
@@ -845,33 +841,30 @@ function roundsTableHTML(game, readonly){
   html+='</tr></table>';
   return html;
 }
-// 対戦画面に出す投擲履歴（チップだけのコンパクトな表。修正は「現在のゲーム」タブで行う）
+// 対戦画面に出す投擲履歴（チップのコンパクトな表。チーム戦はチップの下に投げたメンバー名も出す。チップをタップするとその投げを修正できる）
 function battleHistoryHTML(game){
   var c=computeGame(game.players.length, game.throws);
   if(game.throws.length===0) return "";
   var maxRound=1; c.computed.forEach(function(t){ if(t.round>maxRound) maxRound=t.round; });
   var byRound={};
-  c.computed.forEach(function(t){ (byRound[t.round]=byRound[t.round]||{})[t.p]=t; });
-  var html='<p class="notice" style="margin:8px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">修正は「現在のゲーム」タブで</span></p><div class="hist-body"><table class="rounds"><tr><th></th>';
+  c.computed.forEach(function(t, idx){ (byRound[t.round]=byRound[t.round]||{})[t.p]={t:t, idx:idx}; });
+  var html='<p class="notice" style="margin:8px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">タップで修正できます</span></p><div class="hist-body"><table class="rounds"><tr><th></th>';
   game.players.forEach(function(n){ html+='<th>'+esc(n)+'</th>'; });
   html+='</tr>';
   for(var r=1;r<=maxRound;r++){
     html+='<tr><th>'+r+'</th>';
     for(var p=0;p<game.players.length;p++){
-      var t=(byRound[r]||{})[p];
-      html+= t ? '<td><span class="sc'+(t.s===0?' miss':'')+'">'+t.s+'</span></td>' : '<td></td>';
+      var cell=(byRound[r]||{})[p];
+      if(cell){
+        html+='<td><button class="cell" data-edit="'+cell.idx+'"><span class="sc'+(cell.t.s===0?' miss':'')+'">'+cell.t.s+'</span>';
+        // チーム戦では、紙のスコア表のように「誰が投げたか」をチップの下に小さく出す
+        if(isTeamGame(game)) html+='<span class="cum">'+esc(memberNameForThrow(game, cell.idx))+'</span>';
+        html+='</button></td>';
+      } else html+='<td></td>';
     }
     html+='</tr>';
   }
   return html+'</table></div>';
-}
-function renderRounds(){
-  var box=el("rounds-container");
-  if(!state.currentGame){ box.innerHTML='<p class="empty">進行中のゲームはありません</p>'; return; }
-  box.innerHTML=roundsTableHTML(state.currentGame, false);
-  box.querySelectorAll("[data-edit]").forEach(function(b){
-    b.addEventListener("click", function(){ openEditPad(parseInt(b.getAttribute("data-edit"),10)); });
-  });
 }
 function fmtDate(iso){
   var d=new Date(iso); if(isNaN(d)) return "";
