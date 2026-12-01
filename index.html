@@ -38,6 +38,12 @@
   input[type=text]::placeholder{color:var(--muted); opacity:.75;}
   select{font-size:17px; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); width:100%;}
   .btn{display:block; width:100%; min-height:56px; font-size:18px; font-weight:700; border:none; border-radius:12px; background:var(--accent); color:var(--accent-text); cursor:pointer; margin-top:14px;}
+  .battle-actions{display:flex; gap:8px; margin-top:10px;}
+  .battle-actions .btn{flex:1; min-width:0; width:auto; min-height:48px; font-size:15px; margin-top:0;}
+  @media (max-width:380px){
+    /* 狭い端末で「新しいゲームを始める」が折り返さないように */
+    .battle-actions .btn{font-size:14px;}
+  }
   .btn.sub{background:var(--surface2); color:var(--text); border:1px solid var(--border);}
   .btn.danger{background:var(--danger-bg); color:var(--danger); border:1px solid var(--danger);}
   .btn:disabled{opacity:.4;}
@@ -195,8 +201,10 @@
     <p class="notice" id="round-label" style="margin:0 0 8px; font-weight:700;"></p>
     <div id="scoreboard"></div>
     <div id="battle-history"></div>
-    <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
-    <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
+    <div class="battle-actions">
+      <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
+      <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
+    </div>
   </section>
 
   <section id="tab-rounds" class="hidden">
