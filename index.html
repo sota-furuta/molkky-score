@@ -121,6 +121,7 @@
   #stats-list th[data-sort]{cursor:pointer;}
   #stats-list th .dir{color:var(--accent);}
   .chip{min-height:48px; padding:8px 14px; border-radius:999px; border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:14px; font-weight:700; cursor:pointer;}
+  .chip.del{border-color:var(--danger); color:var(--danger);}
   .chip.active{background:var(--accent); color:var(--accent-text); border-color:var(--accent);}
   .hist{border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:10px; background:var(--surface);}
   .hist-head{cursor:pointer;}
@@ -519,10 +520,21 @@ function showSanitizeNote(){
 // ---------- セットアップ ----------
 var setupMode="solo"; // "solo"=個人戦 / "team"=チーム戦（既定は個人戦）
 var setupNameTarget=null; // 名前チップの入力先（最後にフォーカスした名前欄。チップを押すたびに次の欄へ進む）
-// これまで使った名前を新しい順に集める（履歴→前回の名前の順）。既定名は除く
+// チップから消した名前（この端末だけの設定として保存する。履歴自体は消さない。再びその名前でゲームを始めると戻る）
+var hiddenNames=[];
+try{ var hn=JSON.parse(localStorage.getItem("molkky_hidden_names_v1")||"[]"); if(Array.isArray(hn)) hiddenNames=hn.filter(function(n){ return typeof n==="string"; }).slice(0,100); }catch(e){}
+function saveHiddenNames(){ try{ localStorage.setItem("molkky_hidden_names_v1", JSON.stringify(hiddenNames.slice(0,100))); }catch(e){} }
+// その名前でゲームを始めたら、チップの非表示を取り消す（また使う名前は候補に戻す）
+function unhideNames(list){
+  var before=hiddenNames.length;
+  hiddenNames=hiddenNames.filter(function(n){ return list.indexOf(n)<0; });
+  if(hiddenNames.length!==before) saveHiddenNames();
+}
+var chipEditMode=false; // チップの編集モード（タップで消す）かどうか
+// これまで使った名前を新しい順に集める（履歴→前回の名前の順）。既定名と、チップから消した名前は除く
 function recentNames(){
   var seen=Object.create(null), out=[];
-  function add(nm){ if(nm && !isDefaultName(nm) && !isDefaultTeamName(nm) && !seen[nm]){ seen[nm]=1; out.push(nm); } }
+  function add(nm){ if(nm && !isDefaultName(nm) && !isDefaultTeamName(nm) && !seen[nm] && hiddenNames.indexOf(nm)<0){ seen[nm]=1; out.push(nm); } }
   for(var i=state.history.length-1;i>=0;i--){
     var h=state.history[i];
     (h.players||[]).forEach(add);
@@ -541,12 +553,23 @@ function renderNameChips(){
   var used=Object.create(null);
   if(container) container.querySelectorAll("input.nm-in").forEach(function(inp){ var v=inp.value.trim(); if(v) used[v]=1; });
   var names=recentNames().filter(function(nm){ return !used[nm]; });
-  if(names.length===0){ box.innerHTML=""; return; }
-  var html='<p class="notice" style="margin:6px 0 6px; font-weight:700;">これまでの名前 <span style="font-weight:400; font-size:12px; color:var(--muted);">タップで入力できます</span></p><div class="chips" style="margin-bottom:4px;">';
-  names.forEach(function(nm){ html+='<button class="chip" data-name="'+esc(nm)+'">'+esc(nm)+'</button>'; });
+  if(names.length===0){ box.innerHTML=""; chipEditMode=false; return; }
+  var html='<p class="notice" style="margin:6px 0 6px; font-weight:700;">これまでの名前 <span style="font-weight:400; font-size:12px; color:var(--muted);">'+(chipEditMode?'タップで削除できます':'タップで入力できます')+'</span><button class="chip" id="chip-edit-toggle" style="float:right; min-height:32px; padding:2px 12px;">'+(chipEditMode?'完了':'編集')+'</button></p><div class="chips" style="margin-bottom:4px;">';
+  names.forEach(function(nm){ html+='<button class="chip'+(chipEditMode?' del':'')+'" data-name="'+esc(nm)+'">'+(chipEditMode?'× ':'')+esc(nm)+'</button>'; });
   box.innerHTML=html+'</div>';
+  el("chip-edit-toggle").addEventListener("click", function(){ chipEditMode=!chipEditMode; renderNameChips(); });
   box.querySelectorAll("[data-name]").forEach(function(b){
-    b.addEventListener("click", function(){ fillNameFromChip(b.getAttribute("data-name")); });
+    b.addEventListener("click", function(){
+      var nm=b.getAttribute("data-name");
+      if(chipEditMode){
+        if(hiddenNames.indexOf(nm)<0){
+          hiddenNames.push(nm);
+          if(hiddenNames.length>100) hiddenNames=hiddenNames.slice(hiddenNames.length-100); // 保存上限（先頭100件）とメモリ側を揃える。古いものから外す
+          saveHiddenNames();
+        }
+        renderNameChips();
+      }else fillNameFromChip(nm);
+    });
   });
 }
 function fillNameFromChip(name){
@@ -866,6 +889,7 @@ el("btn-start").addEventListener("click", function(){
       teams.push(mem);
     }
     state.lastTeams={ names:teamNames.slice(), members:teams.map(function(m){ return m.slice(); }) };
+    unhideNames(teamNames.concat(teams.reduce(function(a, m){ return a.concat(m); }, [])));
     var tinfo=nextSetInfo("team", teamNames, teams);
     state.currentGame={ id:uid(), mode:"team", players:teamNames, teams:teams, throws:[], inHistory:false, set:(setResetMode==="team" ? 1 : (tinfo?tinfo.set:1)) };
   }else{
@@ -875,6 +899,7 @@ el("btn-start").addEventListener("click", function(){
       names.push(v==="" ? ("プレイヤー"+(i+1)) : v);
     }
     state.lastNames=names.slice();
+    unhideNames(names);
     var sinfo=nextSetInfo("solo", names, null);
     state.currentGame={ id:uid(), players:names, throws:[], inHistory:false, set:(setResetMode==="solo" ? 1 : (sinfo?sinfo.set:1)) };
   }
