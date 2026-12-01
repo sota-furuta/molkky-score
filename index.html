@@ -197,6 +197,7 @@
       <select id="team-count"></select>
       <div id="team-fields"></div>
     </div>
+    <button class="btn sub" id="btn-shuffle">投げる順番を運で決める</button>
     <button class="btn" id="btn-start">ゲーム開始</button>
     <button class="btn sub" id="btn-howto-setup">遊び方を見る</button>
     <button class="btn sub" id="btn-settings-setup">設定を開く</button>
@@ -798,6 +799,8 @@ function updateNameStats(){
 function buildTeamFields(){
   var n=parseInt(el("team-count").value,10);
   var box=el("team-fields");
+  // シャッフル結果が待っている場合は、それを最優先で使う（1回だけ消費する）
+  var pend=pendingTeamValues; pendingTeamValues=null;
   // 再構築前の入力を保持
   var typedNames=[], typedMembers=[];
   for(var t=0;t<4;t++){
@@ -816,9 +819,10 @@ function buildTeamFields(){
     tinp.classList.add("nm-in");
     tinp.addEventListener("focus", function(){ setupNameTarget=this; });
     tinp.addEventListener("input", function(){ renderNameChips(); hideSetNote(); });
-    var prevT = typedNames[i]!==null && typedNames[i]!==undefined ? typedNames[i]
+    var prevT = pend ? (pend.names[i]||"")
+      : (typedNames[i]!==null && typedNames[i]!==undefined ? typedNames[i]
       : (setupPrefillTeams ? setupPrefillTeams.names[i]
-      : (state.lastTeams && state.lastTeams.names[i] && !isDefaultTeamName(state.lastTeams.names[i]) ? state.lastTeams.names[i] : ""));
+      : (state.lastTeams && state.lastTeams.names[i] && !isDefaultTeamName(state.lastTeams.names[i]) ? state.lastTeams.names[i] : "")));
     tinp.value=prevT||"";
     block.appendChild(tinp);
     var mc=teamMemberCounts[i]||2;
@@ -829,9 +833,10 @@ function buildTeamFields(){
       minp.placeholder="プレイヤー"+counter; minp.id="mname-"+i+"-"+j;
       minp.classList.add("nm-in");
       minp.addEventListener("focus", function(){ setupNameTarget=this; });
-      var prevM = (typedMembers[i] && typedMembers[i][j]!==null && typedMembers[i][j]!==undefined) ? typedMembers[i][j]
+      var prevM = pend ? ((pend.members[i]||[])[j]||"")
+        : ((typedMembers[i] && typedMembers[i][j]!==null && typedMembers[i][j]!==undefined) ? typedMembers[i][j]
         : (setupPrefillTeams && setupPrefillTeams.members[i] ? setupPrefillTeams.members[i][j]
-        : (state.lastTeams && state.lastTeams.members[i] && state.lastTeams.members[i][j] && !isDefaultName(state.lastTeams.members[i][j]) ? state.lastTeams.members[i][j] : ""));
+        : (state.lastTeams && state.lastTeams.members[i] && state.lastTeams.members[i][j] && !isDefaultName(state.lastTeams.members[i][j]) ? state.lastTeams.members[i][j] : "")));
       minp.value=prevM||"";
       (function(inp){ inp.addEventListener("input", function(){ updateMemberStats(); renderNameChips(); hideSetNote(); }); })(minp);
       block.appendChild(minp);
@@ -874,6 +879,36 @@ function updateMemberStats(){
     statEl.textContent = s ? (s.games+"試合 "+s.wins+"勝 勝率"+Math.round(s.winRate)+"%・1投平均"+s.perThrowAvg.toFixed(1)) : "";
   });
 }
+// 投げる順番を運で決める：入力済みの並びをランダムに入れ替える。
+// 個人戦は名前の並び、チーム戦はチームごとの塊（チーム名＋メンバー）を入れ替える（チーム内の順番は変えない）。
+// セット継続の逆順プリフィルが入っている場合は、その並びも対象になる（注記は消え、リセットボタンは残る）
+var pendingTeamValues=null; // シャッフル結果など、次回のチーム欄構築で最優先に使う値（1回だけ使う）
+function shuffleArray(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } return a; }
+el("btn-shuffle").addEventListener("click", function(){
+  if(setupMode==="solo"){
+    var inputs=Array.prototype.slice.call(el("name-fields").querySelectorAll("input.nm-in"));
+    var filled=inputs.filter(function(inp){ return inp.value.trim()!==""; });
+    if(filled.length<2) return;
+    var vals=shuffleArray(filled.map(function(inp){ return inp.value; }));
+    filled.forEach(function(inp, i){ inp.value=vals[i]; });
+    setupNameTarget=null;
+    updateNameStats(); renderNameChips(); hideSetNote();
+  }else{
+    var n=parseInt(el("team-count").value,10), blocks=[];
+    for(var t=0;t<n;t++){
+      var mem=[], mc=teamMemberCounts[t]||2;
+      for(var m=0;m<mc;m++){ var mi=el("mname-"+t+"-"+m); mem.push(mi ? mi.value : ""); }
+      var tn=el("tname-"+t);
+      blocks.push({ name: tn ? tn.value : "", members: mem });
+    }
+    if(blocks.length<2) return;
+    shuffleArray(blocks);
+    teamMemberCounts=blocks.map(function(b){ return b.members.length; }).concat([2,2,2,2]).slice(0,4);
+    pendingTeamValues={ names: blocks.map(function(b){ return b.name; }), members: blocks.map(function(b){ return b.members; }) };
+    setupNameTarget=null;
+    buildTeamFields();
+  }
+});
 el("btn-start").addEventListener("click", function(){
   if(setupMode==="team"){
     var tc=parseInt(el("team-count").value,10), teamNames=[], teams=[], counter=0;
