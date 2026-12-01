@@ -845,21 +845,26 @@ function roundsTableHTML(game, readonly){
   html+='</tr></table>';
   return html;
 }
-// 対戦画面に出す投擲履歴（チップだけのコンパクトな表。修正は「現在のゲーム」タブで行う）
+// 対戦画面に出す投擲履歴（チップのコンパクトな表。チーム戦はチップの下に投げたメンバー名も出す。修正は「現在のゲーム」タブで行う）
 function battleHistoryHTML(game){
   var c=computeGame(game.players.length, game.throws);
   if(game.throws.length===0) return "";
   var maxRound=1; c.computed.forEach(function(t){ if(t.round>maxRound) maxRound=t.round; });
   var byRound={};
-  c.computed.forEach(function(t){ (byRound[t.round]=byRound[t.round]||{})[t.p]=t; });
+  c.computed.forEach(function(t, idx){ (byRound[t.round]=byRound[t.round]||{})[t.p]={t:t, idx:idx}; });
   var html='<p class="notice" style="margin:8px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">修正は「現在のゲーム」タブで</span></p><div class="hist-body"><table class="rounds"><tr><th></th>';
   game.players.forEach(function(n){ html+='<th>'+esc(n)+'</th>'; });
   html+='</tr>';
   for(var r=1;r<=maxRound;r++){
     html+='<tr><th>'+r+'</th>';
     for(var p=0;p<game.players.length;p++){
-      var t=(byRound[r]||{})[p];
-      html+= t ? '<td><span class="sc'+(t.s===0?' miss':'')+'">'+t.s+'</span></td>' : '<td></td>';
+      var cell=(byRound[r]||{})[p];
+      if(cell){
+        html+='<td><span class="sc'+(cell.t.s===0?' miss':'')+'">'+cell.t.s+'</span>';
+        // チーム戦では、紙のスコア表のように「誰が投げたか」をチップの下に小さく出す
+        if(isTeamGame(game)) html+='<span class="cum">'+esc(memberNameForThrow(game, cell.idx))+'</span>';
+        html+='</td>';
+      } else html+='<td></td>';
     }
     html+='</tr>';
   }
