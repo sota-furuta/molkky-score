@@ -13,13 +13,13 @@
 <style>
   :root{
     --bg:#f4f6f4; --surface:#ffffff; --surface2:#eef2ee; --text:#1c2420; --muted:#5c6a61;
-    --border:#cfd8d1; --accent:#1e7d46; --accent-text:#ffffff; --danger:#b3261e; --danger-bg:#fdecea;
+    --border:#cfd8d1; --accent:#1e7d46; --accent-text:#ffffff; --accent-bg:#e2f1e7; --danger:#b3261e; --danger-bg:#fdecea;
     --warn:#8a6d00; --warn-bg:#fff6d6; --hero-bg:#1e7d46; --hero-text:#ffffff;
   }
   @media (prefers-color-scheme: dark){
     :root{
       --bg:#121613; --surface:#1d241f; --surface2:#262e28; --text:#e8eee9; --muted:#a3b1a7;
-      --border:#3a453c; --accent:#3da56a; --accent-text:#0d1510; --danger:#ff8a80; --danger-bg:#3a2321;
+      --border:#3a453c; --accent:#3da56a; --accent-text:#0d1510; --accent-bg:#1e3328; --danger:#ff8a80; --danger-bg:#3a2321;
       --warn:#ffd54f; --warn-bg:#38310f; --hero-bg:#14532d; --hero-text:#eafff1;
     }
   }
@@ -150,6 +150,10 @@
   .name-stat{font-size:12px; color:var(--muted); line-height:1.4; margin:2px 0 0;}
   /* チーム戦セットアップ */
   .team-block{border-top:1px solid var(--border); margin-top:14px; padding-top:6px;}
+  /* チーム名とメンバーの境目を色で分ける：チーム名の欄は緑の太枠＋淡い緑地、見出しも緑にする */
+  .team-block .tnm-in{background:var(--accent-bg); border:2px solid var(--accent); font-weight:700;}
+  .team-block .tnm-in::placeholder{opacity:.95;}
+  .team-block label.tnm-lab{color:var(--accent); font-weight:700; font-size:15px;}
   .team-block:first-child{border-top:none; margin-top:2px; padding-top:0;}
   .mini-btn{min-height:48px; padding:6px 12px; font-size:14px; font-weight:700; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
   .sb-members{display:block; font-size:12px; font-weight:400; color:var(--muted); white-space:normal; word-break:break-all;}
@@ -185,7 +189,7 @@
       <button class="chip" id="mode-team">チーム戦</button>
     </div>
     <p class="notice hidden" id="setup-set-note" style="font-weight:700;"></p>
-    <button class="btn sub hidden" id="setup-set-reset" style="margin:-4px 0 10px;">新しい試合として始める（第1セットから）</button>
+    <button class="btn sub hidden" id="setup-set-reset" style="margin:8px 0 10px;">新しい試合として始める（第1セットから）</button>
     <div id="name-chips"></div>
     <div id="setup-solo">
       <label for="player-count">プレイヤー人数</label>
@@ -813,10 +817,11 @@ function buildTeamFields(){
   var counter=0; // プレイヤーN の通し番号
   for(var i=0;i<n;i++){
     var block=document.createElement("div"); block.className="team-block";
-    var lab=document.createElement("label"); lab.textContent="チーム"+(i+1); block.appendChild(lab);
+    var lab=document.createElement("label"); lab.textContent="チーム"+(i+1); lab.classList.add("tnm-lab"); block.appendChild(lab);
     var tinp=document.createElement("input"); tinp.type="text"; tinp.maxLength=20;
     tinp.placeholder="チーム"+(i+1); tinp.id="tname-"+i;
     tinp.classList.add("nm-in");
+    tinp.classList.add("tnm-in");
     tinp.addEventListener("focus", function(){ setupNameTarget=this; });
     tinp.addEventListener("input", function(){ renderNameChips(); hideSetNote(); });
     var prevT = pend ? (pend.names[i]||"")
