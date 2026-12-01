@@ -77,7 +77,17 @@
   table.rounds{width:100%; border-collapse:collapse; font-size:15px;}
   table.rounds th, table.rounds td{border:1px solid var(--border); padding:6px 4px; text-align:center;}
   table.rounds th{background:var(--surface2); font-size:13px; word-break:break-all;}
-  table.rounds td .sc{font-size:19px; font-weight:800; display:block; min-height:28px;}
+  table.rounds td .sc{display:inline-block; min-width:38px; padding:2px 10px; border-radius:999px; background:var(--accent); color:var(--accent-text); font-size:16px; font-weight:800; text-align:center;}
+  table.rounds td .sc.miss{background:var(--danger); color:#fff;}
+  @media (prefers-color-scheme: dark){
+    /* ダーク時は --danger が明るく白文字と弱いため、ミスチップだけ濃い赤にする */
+    table.rounds td .sc.miss{background:#a5271f; color:#fff;}
+  }
+  .kpi-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:0 0 12px;}
+  .kpi-card{background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px;}
+  .kpi-label{font-size:13px; color:var(--muted);}
+  .kpi-value{font-size:24px; font-weight:800; color:var(--accent); margin-top:2px;}
+  .kpi-value small{font-size:14px; font-weight:700;}
   table.rounds td .cum{font-size:12px; color:var(--muted); display:block;}
   table.rounds td button.cell{all:unset; display:block; width:100%; min-height:48px; cursor:pointer;}
   table.rounds tr.total td{background:var(--surface2); font-weight:800;}
@@ -124,14 +134,28 @@
   .mini-btn{min-height:48px; padding:6px 12px; font-size:14px; font-weight:700; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
   .sb-members{display:block; font-size:12px; font-weight:400; color:var(--muted); white-space:normal; word-break:break-all;}
   .hidden{display:none !important;}
+  /* グループ同期 */
+  .join-banner{position:fixed; top:0; left:0; right:0; z-index:90; background:var(--hero-bg); color:var(--hero-text); padding:calc(10px + env(safe-area-inset-top, 0px)) 14px 12px; box-shadow:0 2px 10px rgba(0,0,0,.25);}
+  .join-banner .btn{margin-top:8px;}
+  .sync-code{font-size:26px; font-weight:800; letter-spacing:2px; text-align:center; padding:10px; background:var(--surface2); border-radius:10px; margin:10px 0 4px; word-break:break-all;}
+  .sync-row{display:flex; gap:8px; align-items:stretch;}
+  .sync-row input{flex:1; min-width:0;}
+  .sync-row .mini-btn{flex:none;}
 </style>
 </head>
 <body>
 
+<div class="join-banner hidden" id="join-banner">
+  <div style="font-weight:800;">グループに参加しますか？</div>
+  <div style="font-size:14px; margin-top:2px;" id="join-desc"></div>
+  <button class="btn light" id="btn-join-yes">参加する</button>
+  <button class="btn sub" id="btn-join-no" style="background:transparent; color:#fff; border-color:rgba(255,255,255,.7);">やめる</button>
+</div>
+
 <!-- ===== セットアップ画面 ===== -->
 <div id="view-setup" class="wrap">
   <h1>モルック記録表</h1>
-  <p class="notice">公開版です。記録はこの端末のブラウザに保存されます（ブラウザのデータを消すと消えます）</p>
+  <p class="notice" id="setup-save-note">公開版です。記録はこの端末のブラウザに保存されます（ブラウザのデータを消すと消えます）</p>
   <p class="notice" style="margin-top:-8px;">ホーム画面に追加するとアプリのように開けます</p>
   <p class="storage-note" id="storage-note-setup">※この環境では記録を保存できないため、開いている間だけの記録になります</p>
   <p class="storage-note" id="sanitize-note-setup"></p>
@@ -166,6 +190,7 @@
     <div class="hero" id="hero"></div>
     <p class="notice" id="round-label" style="margin:0 0 8px; font-weight:700;"></p>
     <div id="scoreboard"></div>
+    <div id="battle-history" style="overflow-x:auto;"></div>
     <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
     <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
   </section>
@@ -209,6 +234,7 @@
       </label>
     </div>
     <p class="notice" id="stats-scope"></p>
+    <div id="stats-kpi"></div>
     <div id="stats-list" style="overflow-x:auto;"></div>
     <button class="btn sub hidden" id="btn-copy-stats" style="margin-top:12px;">成績をコピー</button>
   </section>
@@ -226,6 +252,30 @@
       <div class="fb-row">
         <button class="chip" id="fb-vibrate" aria-pressed="true">振動 ON</button>
         <button class="chip" id="fb-sound" aria-pressed="true">音 ON</button>
+      </div>
+    </div>
+    <div class="card" id="sync-card">
+      <div style="font-weight:700;">グループ同期</div>
+      <p class="notice" style="margin:4px 0 0;">グループを作って合言葉（コード）を共有すると、記録をみんなの端末で共有できます。コードを知っている人は記録を見たり追加したりできます。参加していないときは、今までどおりこの端末内にだけ保存されます。</p>
+      <div id="sync-nogroup">
+        <button class="btn" id="btn-sync-create">グループを作る</button>
+        <label for="sync-code-input">コードで参加</label>
+        <div class="sync-row">
+          <input type="text" id="sync-code-input" placeholder="例：AB3KMN7XYZ" autocomplete="off" autocapitalize="characters">
+          <button class="mini-btn" id="btn-sync-join">参加する</button>
+        </div>
+        <p class="notice" id="sync-join-msg" style="margin:6px 0 0;"></p>
+      </div>
+      <p class="notice hidden" id="sync-unavailable" style="margin:4px 0 0;">グループ同期は準備中です</p>
+      <div id="sync-ingroup" class="hidden">
+        <div class="sync-code" id="sync-code-text"></div>
+        <p class="notice" id="sync-status" style="margin:4px 0 0;"></p>
+        <p class="notice" style="margin:4px 0 0; background:var(--danger-bg); color:var(--danger); border-radius:8px; padding:8px 10px;">コードは大切に控えてください。ブラウザのデータを消すと、この端末からはグループに戻れなくなります。</p>
+        <div class="fb-row">
+          <button class="chip" id="btn-sync-copylink">参加リンクをコピー</button>
+          <button class="chip" id="btn-sync-now">今すぐ同期</button>
+        </div>
+        <button class="btn sub" id="btn-sync-leave">グループから抜ける</button>
       </div>
     </div>
   </section>
@@ -330,6 +380,7 @@ var state={ lastNames:[], lastTeams:null, currentGame:null, history:[] };
 function save(){
   if(!storageOK) return;
   try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){ storageOK=false; showStorageNotes(); }
+  if(storageOK && typeof syncOnLocalSave==="function") syncOnLocalSave();
 }
 // 保存データの構造検証：壊れたデータでも落ちず、正しい部分だけで起動する
 // sanitizeDroppedCount: 起動時の sanitize で破棄・除去した記録の件数（項目10の通知用）
@@ -694,6 +745,7 @@ function renderBattle(){
   if(!g){
     el("resume-note").classList.add("hidden");
     el("round-label").textContent="";
+    el("battle-history").innerHTML="";
     hero.innerHTML='<div class="hlabel">進行中のゲームはありません</div>';
     sb.innerHTML='<button class="btn" onclick="backToSetup()">セットアップへ戻る</button>';
     el("btn-undo").disabled=true; return;
@@ -744,6 +796,7 @@ function renderBattle(){
     html+='</div>';
   });
   sb.innerHTML=html;
+  el("battle-history").innerHTML=battleHistoryHTML(g);
   el("btn-undo").disabled = g.throws.length===0;
 }
 function backToSetup(){ showSetup(); }
@@ -763,7 +816,7 @@ function roundsTableHTML(game, readonly){
     for(var p=0;p<game.players.length;p++){
       var cell=(byRound[r]||{})[p];
       if(!cell){ html+='<td></td>'; continue; }
-      var t=cell.t, inner='<span class="sc">'+t.s+'</span><span class="cum">計'+t.totalAfter+'</span>';
+      var t=cell.t, inner='<span class="sc'+(t.s===0?' miss':'')+'">'+t.s+'</span><span class="cum">計'+t.totalAfter+'</span>';
       if(isTeamGame(game)) inner+='<span class="cum">'+esc(memberNameForThrow(game, cell.idx))+'</span>';
       if(t.event==="bust") inner+='<span class="mark bust">バースト</span>';
       if(t.event==="win"||t.event==="lastwin") inner+='<span class="mark win">勝利</span>';
@@ -777,6 +830,26 @@ function roundsTableHTML(game, readonly){
   c.totals.forEach(function(v){ html+='<td>'+v+'</td>'; });
   html+='</tr></table>';
   return html;
+}
+// 対戦画面に出す投擲履歴（チップだけのコンパクトな表。修正は「現在のゲーム」タブで行う）
+function battleHistoryHTML(game){
+  var c=computeGame(game.players.length, game.throws);
+  if(game.throws.length===0) return "";
+  var maxRound=1; c.computed.forEach(function(t){ if(t.round>maxRound) maxRound=t.round; });
+  var byRound={};
+  c.computed.forEach(function(t){ (byRound[t.round]=byRound[t.round]||{})[t.p]=t; });
+  var html='<p class="notice" style="margin:12px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">修正は「現在のゲーム」タブで</span></p><table class="rounds"><tr><th></th>';
+  game.players.forEach(function(n){ html+='<th>'+esc(n)+'</th>'; });
+  html+='</tr>';
+  for(var r=1;r<=maxRound;r++){
+    html+='<tr><th>'+r+'</th>';
+    for(var p=0;p<game.players.length;p++){
+      var t=(byRound[r]||{})[p];
+      html+= t ? '<td><span class="sc'+(t.s===0?' miss':'')+'">'+t.s+'</span></td>' : '<td></td>';
+    }
+    html+='</tr>';
+  }
+  return html+'</table>';
 }
 function renderRounds(){
   var box=el("rounds-container");
@@ -982,11 +1055,20 @@ function renderStats(){
   el("stats-period").value=statsPeriod;
   el("stats-mode").value=statsMode;
   var box=el("stats-list"), scope=el("stats-scope");
-  if(state.history.length===0){ scope.textContent=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
+  if(state.history.length===0){ scope.textContent=""; el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
   var games=state.history.filter(statsGameMatch);
   scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
-  if(games.length===0){ box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
+  if(games.length===0){ el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
   var list=sortStatsList(computeStats(statsGameMatch));
+  // KPIカード：絞り込み中の全員分の合計から計算した全体の数字（表の前に要点だけを大きく出す）
+  var totThrows=0, totSum=0, totMiss=0, totBust=0;
+  list.forEach(function(s){ totThrows+=s.throwCount; totSum+=s.throwSum; totMiss+=s.missCount; totBust+=s.busts; });
+  el("stats-kpi").innerHTML='<p class="notice" style="margin:0 0 6px; font-weight:700;">全員のまとめ</p><div class="kpi-grid">'+
+    kpiCard("1投平均", totThrows ? (totSum/totThrows).toFixed(1) : "—", totThrows ? "点" : "")+
+    kpiCard("ミス率", totThrows ? Math.round(totMiss/totThrows*100)+"%" : "—", "")+
+    kpiCard("バースト率", totThrows ? Math.round(totBust/totThrows*100)+"%" : "—", "")+
+    kpiCard("総投げ数", totThrows ? totThrows : "—", totThrows ? "投" : "")+
+    '</div>';
   var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["throws","総投げ数"],["perThrow","1投平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
   var html='<table class="rounds"><tr>';
   cols.forEach(function(c){
@@ -1012,6 +1094,9 @@ function renderStats(){
       renderStats();
     });
   });
+}
+function kpiCard(label, value, unit){
+  return '<div class="kpi-card"><div class="kpi-label">'+label+'</div><div class="kpi-value">'+value+(unit?'<small> '+unit+'</small>':'')+'</div></div>';
 }
 // 成績のコピー用テキスト（画面と同じ絞り込み・並び順で、表と同じ項目を1人1行にする）
 function buildStatsText(){
@@ -1480,6 +1565,449 @@ document.addEventListener("visibilitychange", function(){
   else releaseWakeLock();
 });
 
+// ---------- グループ同期（データベース） ----------
+// 記録をグループの合言葉（コード）で共有する。未参加なら従来どおり端末内のみ。
+// SYNC_API_BASE はデプロイした Worker の URL に合わせる（server/README.md 参照）。
+// 空のうちは同期機能は「準備中」表示になり、誤った宛先へ送ることはない。
+var SYNC_API_BASE="";
+var SYNC_LS_KEY="molkky_sync_v1";
+var SYNC_PAGE_URL="https://sota-furuta.github.io/molkky-score/";
+// === SYNC START ===
+// 純関数だけを置く（自動テストの対象）。DOM・localStorage・fetch には触らない。
+// 例外：sanitizeSyncDoc は既存の sanitizeGame／sanitizeLastTeams を使う（テストでは注入する）。
+var SYNC_CODE_ALPHABET="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function isValidGroupCode(code){
+  if(typeof code!=="string" || code.length!==10) return false;
+  for(var i=0;i<code.length;i++){ if(SYNC_CODE_ALPHABET.indexOf(code[i])<0) return false; }
+  return true;
+}
+function normalizeGroupCode(s){
+  return (typeof s==="string" ? s : "").toUpperCase().replace(/[^A-Z0-9]/g,"");
+}
+// 前回同期時点の履歴id集合と現在の差分から、新たに削除された id を返す
+function diffDeletedIds(prevIds, currentIds){
+  var cur=Object.create(null);
+  (currentIds||[]).forEach(function(id){ cur[id]=true; });
+  return (prevIds||[]).filter(function(id){ return !cur[id]; });
+}
+function throwCount(g){
+  return (g && Array.isArray(g.throws)) ? g.throws.length : 0;
+}
+function pickCurrentGame(a, b){
+  var newer=(a.updatedAt>=b.updatedAt) ? a : b;
+  var older=(newer===a) ? b : a;
+  var ng=newer.state.currentGame, og=older.state.currentGame;
+  if(!ng && !og) return null;
+  // 古い方の進行中ゲームが新しい方の履歴に入っている＝新しい方で終了済みなので、新しい方を採用
+  if(og && (newer.state.history||[]).some(function(h){ return h.id===og.id; })) return ng;
+  if(!ng) return og;
+  if(!og) return ng;
+  if(ng.id===og.id) return (throwCount(ng)>=throwCount(og)) ? ng : og;
+  // 別々のゲームが進行中なら、より進んでいる（投げ数が多い）方を残す。同数なら新しい方。
+  if(throwCount(og)>throwCount(ng)) return og;
+  return ng;
+}
+// 2つの同期docを1つにまとめる。
+// 履歴: idで union。ただし削除墓標がある試合は「墓標より新しいdocに含まれている」ときだけ残す
+// （削除→取り消しの救済。古いdocに残っているだけでは復活しない）。
+// 進行中ゲーム: pickCurrentGame。前回入力（lastNames/lastTeams）は新しい方のdocを採用。
+function mergeSyncDocs(a, b){
+  var newer=(a.updatedAt>=b.updatedAt) ? a : b;
+  var older=(newer===a) ? b : a;
+  var tomb=Object.create(null);
+  [a, b].forEach(function(d){
+    (d.deletedIds||[]).forEach(function(t){
+      if(t && typeof t.id==="string"){ if(!(t.id in tomb) || (t.at||"")>tomb[t.id]) tomb[t.id]=t.at||""; }
+    });
+  });
+  var games=Object.create(null);
+  [older, newer].forEach(function(d){
+    (d.state.history||[]).forEach(function(g){ if(g && typeof g.id==="string") games[g.id]=g; });
+  });
+  var newerIds=Object.create(null);
+  (newer.state.history||[]).forEach(function(g){ newerIds[g.id]=true; });
+  var history=Object.keys(games).map(function(id){ return games[id]; }).filter(function(g){
+    var t=tomb[g.id];
+    if(t===undefined) return true;
+    return !!newerIds[g.id] && newer.updatedAt>t;
+  });
+  history.sort(function(x, y){
+    var fx=x.finishedAt||"", fy=y.finishedAt||"";
+    if(fx!==fy) return fx<fy ? -1 : 1;
+    return x.id<y.id ? -1 : (x.id>y.id ? 1 : 0);
+  });
+  var deletedIds=Object.keys(tomb).map(function(id){ return { id:id, at:tomb[id] }; });
+  deletedIds.sort(function(x, y){ return x.at<y.at ? -1 : 1; });
+  if(deletedIds.length>300) deletedIds=deletedIds.slice(deletedIds.length-300);
+  return {
+    state: {
+      lastNames: newer.state.lastNames || [],
+      lastTeams: newer.state.lastTeams || null,
+      currentGame: pickCurrentGame(a, b),
+      history: history
+    },
+    deletedIds: deletedIds,
+    updatedAt: newer.updatedAt,
+    deviceId: newer.deviceId || ""
+  };
+}
+function buildSyncDoc(st, tombstones, deviceId, updatedAt){
+  return {
+    state: {
+      lastNames: st.lastNames || [],
+      lastTeams: st.lastTeams || null,
+      currentGame: st.currentGame || null,
+      history: st.history || []
+    },
+    deletedIds: (tombstones||[]).slice(),
+    updatedAt: updatedAt,
+    deviceId: deviceId || ""
+  };
+}
+// 受信したdocを、既存の sanitize で安全な形に整える。
+// 壊れた・細工されたdocでも、ここを通れば mergeSyncDocs が落ちない形になる。
+function sanitizeSyncDoc(doc){
+  var st=(doc && typeof doc==="object" && doc.state && typeof doc.state==="object" && !Array.isArray(doc.state)) ? doc.state : {};
+  return {
+    state: {
+      lastNames: Array.isArray(st.lastNames) ? st.lastNames.filter(function(n){ return typeof n==="string"; }) : [],
+      lastTeams: sanitizeLastTeams(st.lastTeams),
+      currentGame: sanitizeGame(st.currentGame, false),
+      history: (Array.isArray(st.history) ? st.history : []).map(function(h){ return sanitizeGame(h, true); }).filter(function(h){ return h!==null; })
+    },
+    deletedIds: (Array.isArray(doc && doc.deletedIds) ? doc.deletedIds : []).filter(function(t){ return t && typeof t.id==="string" && typeof t.at==="string" && !isNaN(Date.parse(t.at)); }),
+    updatedAt: (doc && typeof doc.updatedAt==="string" && !isNaN(Date.parse(doc.updatedAt))) ? doc.updatedAt : "1970-01-01T00:00:00.000Z",
+    deviceId: (doc && typeof doc.deviceId==="string") ? doc.deviceId : ""
+  };
+}
+// === SYNC END ===
+
+var syncMeta={ code:null, revision:0, deviceId:"", tombstones:[], lastSyncedIds:[], lastSyncAt:"", lastLocalChangeAt:"" };
+var syncStatus="idle";
+var syncBusy=false, syncDirty=false, syncTimer=null;
+var pendingJoinCode=null;
+
+function syncSaveMeta(){
+  try{ localStorage.setItem(SYNC_LS_KEY, JSON.stringify(syncMeta)); }catch(e){}
+}
+function syncLoadMeta(){
+  try{
+    var raw=localStorage.getItem(SYNC_LS_KEY);
+    if(raw){
+      var d=JSON.parse(raw);
+      if(d && typeof d==="object" && !Array.isArray(d)){
+        if(typeof d.code==="string" && isValidGroupCode(d.code)) syncMeta.code=d.code;
+        if(Number.isInteger(d.revision) && d.revision>=0) syncMeta.revision=d.revision;
+        if(typeof d.deviceId==="string" && d.deviceId) syncMeta.deviceId=d.deviceId;
+        if(Array.isArray(d.tombstones)) syncMeta.tombstones=d.tombstones;
+        if(Array.isArray(d.lastSyncedIds)) syncMeta.lastSyncedIds=d.lastSyncedIds;
+        if(typeof d.lastSyncAt==="string") syncMeta.lastSyncAt=d.lastSyncAt;
+        if(typeof d.lastLocalChangeAt==="string") syncMeta.lastLocalChangeAt=d.lastLocalChangeAt;
+      }
+    }
+  }catch(e){}
+  if(!syncMeta.deviceId) syncMeta.deviceId=uid()+"d";
+}
+function syncLocalDoc(){
+  return buildSyncDoc(state, syncMeta.tombstones, syncMeta.deviceId, syncMeta.lastLocalChangeAt || new Date().toISOString());
+}
+var syncApplying=false;
+function syncOnLocalSave(){
+  if(syncApplying) return; // 同期適用中の保存では、再同期の予約や変更時刻の更新をしない
+  syncMeta.lastLocalChangeAt=new Date().toISOString();
+  syncSaveMeta();
+  if(!syncMeta.code) return;
+  syncDirty=true;
+  if(syncBusy) return;
+  if(syncTimer) clearTimeout(syncTimer);
+  syncTimer=setTimeout(function(){ syncNow(); }, 2000);
+}
+function syncFetch(path, options){
+  if(!SYNC_API_BASE) return Promise.reject(new Error("sync_unavailable"));
+  var ctrl=("AbortController" in window) ? new AbortController() : null;
+  var timer=ctrl ? setTimeout(function(){ ctrl.abort(); }, 12000) : null;
+  var opts=options || {};
+  if(ctrl) opts.signal=ctrl.signal;
+  return fetch(SYNC_API_BASE+path, opts).then(function(r){
+    if(timer) clearTimeout(timer);
+    return r;
+  }, function(e){
+    if(timer) clearTimeout(timer);
+    throw e;
+  });
+}
+function setSyncStatus(s){
+  syncStatus=s;
+  renderSyncCard();
+  var st=el("sync-status");
+  if(st){
+    st.style.color= (s==="ok") ? "var(--accent)" : (s==="error" || s==="notfound" || s==="toolarge") ? "var(--danger)" : "";
+  }
+}
+function syncMsg(t, isErr){
+  var e=el("sync-join-msg");
+  if(!e) return;
+  e.textContent=t;
+  e.style.color= isErr ? "var(--danger)" : "";
+}
+function syncStatusText(){
+  if(!syncMeta.code) return "";
+  switch(syncStatus){
+    case "syncing": return "同期中…";
+    case "ok": {
+      if(!syncMeta.lastSyncAt) return "同期済み";
+      var d=new Date(syncMeta.lastSyncAt);
+      var hh=("0"+d.getHours()).slice(-2), mm=("0"+d.getMinutes()).slice(-2);
+      return "同期済み（"+hh+":"+mm+"）";
+    }
+    case "offline": return "オフライン：端末内に保存中です。オンラインになったら自動で同期します";
+    case "notfound": return "グループが見つかりません（コードが違うか、削除されています）";
+    case "toolarge": return "保存の上限に達したため同期できません（記録は端末内に保存されています）";
+    case "error": return "同期エラー：時間をおいて「今すぐ同期」を押してください";
+    default: return "未同期";
+  }
+}
+function renderSyncCard(){
+  var no=el("sync-nogroup"), ing=el("sync-ingroup"), un=el("sync-unavailable");
+  if(!no || !ing) return;
+  var note=el("setup-save-note");
+  if(note){
+    note.textContent= syncMeta.code
+      ? "公開版です。グループに参加中：記録はこの端末とグループで共有されます"
+      : "公開版です。記録はこの端末のブラウザに保存されます（ブラウザのデータを消すと消えます）";
+  }
+  if(!SYNC_API_BASE){
+    no.classList.add("hidden"); ing.classList.add("hidden");
+    if(un) un.classList.remove("hidden");
+    return;
+  }
+  if(un) un.classList.add("hidden");
+  if(syncMeta.code){
+    no.classList.add("hidden"); ing.classList.remove("hidden");
+    el("sync-code-text").textContent=syncMeta.code;
+    el("sync-status").textContent=syncStatusText();
+  }else{
+    no.classList.remove("hidden"); ing.classList.add("hidden");
+  }
+}
+// 墓標の重複をまとめ、上限（300件）を超えたら古いものから落とす
+function syncCompactTombstones(){
+  var map=Object.create(null);
+  syncMeta.tombstones.forEach(function(t){
+    if(t && typeof t.id==="string"){ if(!(t.id in map) || (t.at||"")>map[t.id]) map[t.id]=t.at||""; }
+  });
+  var arr=Object.keys(map).map(function(id){ return { id:id, at:map[id] }; });
+  arr.sort(function(x, y){ return x.at<y.at ? -1 : 1; });
+  if(arr.length>300) arr=arr.slice(arr.length-300);
+  syncMeta.tombstones=arr;
+}
+// サーバーdocと手元docをマージし、必要なら適用と書き戻しまで行う同期の本体。
+// 毎回 GET → マージ → （サーバーと違えば）PUT、の形に統一して競合処理を1か所に寄せる。
+function syncNow(){
+  if(!syncMeta.code || syncBusy) return;
+  syncBusy=true; setSyncStatus("syncing");
+  syncFetch("/api/g/"+syncMeta.code, { method:"GET" }).then(function(r){
+    if(r.status===404){ return { notFound:true }; }
+    if(!r.ok){ setSyncStatus("error"); syncBusy=false; return null; }
+    return r.json();
+  }).then(function(j){
+    if(!j) return;
+    if(j.notFound){ syncRecoverGroup(); return; }
+    // 削除の検出：前回同期時の履歴との差分を墓標にする
+    var nowIso=new Date().toISOString();
+    diffDeletedIds(syncMeta.lastSyncedIds, state.history.map(function(g){ return g.id; })).forEach(function(id){
+      syncMeta.tombstones.push({ id:id, at:nowIso });
+    });
+    syncCompactTombstones();
+    var localDoc=syncLocalDoc();
+    var serverDoc=sanitizeSyncDoc(j.doc);
+    var merged=mergeSyncDocs(localDoc, serverDoc);
+    var finishOk=function(rev){
+      syncMeta.revision=rev;
+      syncMeta.lastSyncedIds=merged.state.history.map(function(g){ return g.id; });
+      syncMeta.lastSyncAt=new Date().toISOString();
+      // 同期の最中に新しい変更が入っていたら、終わった直後にもう一度同期する
+      var again=syncDirty;
+      syncDirty=false; syncBusy=false; syncSaveMeta(); setSyncStatus("ok");
+      if(again){
+        if(syncTimer) clearTimeout(syncTimer);
+        syncTimer=setTimeout(function(){ syncNow(); }, 500);
+      }
+    };
+    // 失敗時は「同期済み」にせず、削除検出の基準（lastSyncedIds）も進めない
+    var finishFail=function(status){
+      syncBusy=false; syncSaveMeta(); setSyncStatus(status);
+    };
+    if(JSON.stringify(merged)!==JSON.stringify(localDoc)) applySyncDoc(merged);
+    if(JSON.stringify(merged)!==JSON.stringify(serverDoc)){
+      syncFetch("/api/g/"+syncMeta.code, {
+        method:"PUT", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ revision: j.revision, doc: merged })
+      }).then(function(r2){
+        if(r2.status===200){ return r2.json().then(function(j2){ finishOk(j2.revision); }); }
+        if(r2.status===413){ finishFail("toolarge"); return; }
+        // 409など：今回は見送る（次回の同期で再マージする）。成功とは扱わない
+        finishFail("error");
+      }).catch(function(){ finishFail("offline"); });
+    }else{
+      finishOk(j.revision);
+    }
+  }).catch(function(){ setSyncStatus("offline"); syncBusy=false; });
+}
+// サーバー側のグループ行が消えていた場合の復旧：この端末に記録が残っていれば、
+// 同じコードで作り直して（サーバーの upsert）同期を再開する。記録が無ければ「見つからない」。
+function syncRecoverGroup(){
+  var hasData=state.history.length>0 || !!state.currentGame;
+  if(!hasData){ setSyncStatus("notfound"); syncBusy=false; return; }
+  var doc=syncLocalDoc();
+  syncFetch("/api/g/"+syncMeta.code, {
+    method:"PUT", headers:{ "Content-Type":"application/json" },
+    body: JSON.stringify({ revision: 0, doc: doc })
+  }).then(function(r){
+    if(r.status===200){
+      return r.json().then(function(j){
+        syncMeta.revision=j.revision;
+        syncMeta.lastSyncedIds=state.history.map(function(g){ return g.id; });
+        syncMeta.lastSyncAt=new Date().toISOString();
+        syncDirty=false; syncBusy=false; syncSaveMeta(); setSyncStatus("ok");
+      });
+    }
+    if(r.status===409){
+      // 別の端末が先に作り直していた。通常の同期をやり直せば取り込める
+      syncBusy=false;
+      syncNow();
+      return;
+    }
+    setSyncStatus("notfound"); syncBusy=false;
+  }).catch(function(){ setSyncStatus("offline"); syncBusy=false; });
+}
+// マージ済みdocを state に反映する（doc は sanitize 済みの前提）
+function applySyncDoc(doc){
+  var st=(doc && doc.state) || {};
+  state.lastNames=Array.isArray(st.lastNames) ? st.lastNames : [];
+  state.lastTeams=st.lastTeams || null;
+  state.currentGame=st.currentGame || null;
+  state.history=Array.isArray(st.history) ? st.history : [];
+  syncMeta.tombstones=Array.isArray(doc.deletedIds) ? doc.deletedIds : [];
+  syncCompactTombstones();
+  syncApplying=true;
+  try{ save(); }finally{ syncApplying=false; }
+  refreshAfterSyncApply();
+}
+function refreshAfterSyncApply(){
+  // 確認モーダルなどを表示中は画面を作り直さない（表示中のゲームが差し替わるのを防ぐ）
+  var ov=el("overlay");
+  if(ov && ov.classList.contains("open")) return;
+  if(state.currentGame){ showMain(); switchTab(currentTab); }
+  else{ showSetup(); }
+}
+function syncJoin(code){
+  syncMeta.code=code;
+  syncMeta.revision=0;
+  syncMeta.tombstones=[];
+  syncMeta.lastSyncedIds=[];
+  syncSaveMeta();
+  renderSyncCard();
+  syncNow();
+}
+function showJoinBanner(code){
+  pendingJoinCode=code;
+  if(syncMeta.code){
+    // すでに別のグループに参加中なら、移ることになる旨を明示する（コードは検証済みの形式のみ）
+    el("join-desc").innerHTML="いま参加中のグループ（コード <b>"+syncMeta.code+"</b>）から抜けて、コード <b>"+code+"</b> のグループに移ります。この端末の記録は新しいグループと共有されます。";
+  }else{
+    el("join-desc").innerHTML="コード <b>"+code+"</b> のグループと、この端末の記録を共有します（この端末の履歴もグループに加わります）。";
+  }
+  var banner=el("join-banner");
+  banner.classList.remove("hidden");
+  // バナーは固定表示で本文に重なるため、表示中は本文側に同じ高さの余白を足して隠れないようにする
+  document.body.style.paddingTop=banner.offsetHeight+"px";
+}
+function hideJoinBanner(){
+  pendingJoinCode=null;
+  el("join-banner").classList.add("hidden");
+  document.body.style.paddingTop="";
+  try{ history.replaceState(null, "", location.pathname); }catch(e){}
+}
+el("btn-join-yes").addEventListener("click", function(){
+  var code=pendingJoinCode;
+  hideJoinBanner();
+  if(code) syncJoin(code);
+});
+el("btn-join-no").addEventListener("click", hideJoinBanner);
+el("btn-sync-create").addEventListener("click", function(){
+  var btn=el("btn-sync-create");
+  if(btn.disabled) return;
+  btn.disabled=true;
+  syncMsg("グループを作成中…");
+  syncFetch("/api/groups", { method:"POST" }).then(function(r){ return r.json(); }).then(function(j){
+    btn.disabled=false;
+    if(j && isValidGroupCode(j.code)){
+      syncMsg("");
+      syncJoin(j.code);
+    }else{
+      syncMsg("作成できませんでした。通信状態を見て、もう一度お試しください", true);
+    }
+  }).catch(function(){
+    btn.disabled=false;
+    syncMsg("作成できませんでした。通信状態を見て、もう一度お試しください", true);
+  });
+});
+el("btn-sync-join").addEventListener("click", function(){
+  var code=normalizeGroupCode(el("sync-code-input").value);
+  if(!isValidGroupCode(code)){ syncMsg("コードの形式が違います（10文字）", true); return; }
+  syncMsg("確認中…");
+  syncFetch("/api/g/"+code, { method:"GET" }).then(function(r){
+    if(r.status===404){ syncMsg("そのコードのグループが見つかりません", true); return; }
+    if(!r.ok){ syncMsg("確認できませんでした。通信状態を見て、もう一度お試しください", true); return; }
+    syncMsg("");
+    // 参加は双方向のマージで元に戻せないため、リンク参加のバナーと同じ確認を挟む
+    openModal('<div class="m-title">グループに参加しますか？</div><div class="m-preview">コード <b>'+code+'</b> のグループと、この端末の記録を共有します（この端末の履歴もグループに加わります）</div><button class="btn" id="m-ok">参加する</button><button class="btn sub" id="m-cancel">やめる</button>');
+    el("m-ok").addEventListener("click", function(){ closeModal(); syncJoin(code); });
+    el("m-cancel").addEventListener("click", closeModal);
+  }).catch(function(){
+    syncMsg("確認できませんでした。通信状態を見て、もう一度お試しください", true);
+  });
+});
+el("btn-sync-copylink").addEventListener("click", function(){
+  var btn=el("btn-sync-copylink");
+  doCopy(SYNC_PAGE_URL+"?g="+syncMeta.code, function(ok){
+    btn.textContent= ok ? "✓ コピーしました" : "コピーできませんでした";
+    setTimeout(function(){ btn.textContent="参加リンクをコピー"; }, 2000);
+  });
+});
+el("btn-sync-now").addEventListener("click", function(){ syncNow(); });
+el("btn-sync-leave").addEventListener("click", function(){
+  openModal('<div class="m-title">グループから抜けますか？</div><div class="m-preview">この端末の記録はそのまま残ります（すでに共有した記録はグループに残ります）</div><button class="btn" id="m-ok">抜ける</button><button class="btn sub" id="m-cancel">やめる</button>');
+  el("m-ok").addEventListener("click", function(){
+    syncMeta.code=null;
+    syncMeta.revision=0;
+    syncMeta.tombstones=[];
+    syncMeta.lastSyncedIds=[];
+    syncSaveMeta();
+    closeModal();
+    setSyncStatus("idle");
+    renderSyncCard();
+  });
+  el("m-cancel").addEventListener("click", closeModal);
+});
+function syncInit(){
+  syncLoadMeta();
+  var m=/[?&]g=([A-Za-z0-9]+)/.exec(location.search || "");
+  if(m){
+    var code=normalizeGroupCode(m[1]);
+    if(isValidGroupCode(code) && code!==syncMeta.code) showJoinBanner(code);
+  }
+  renderSyncCard();
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState==="visible" && syncMeta.code && !syncBusy) syncNow();
+  });
+  window.addEventListener("online", function(){
+    if(syncMeta.code && !syncBusy) syncNow();
+  });
+  if(syncMeta.code) syncNow();
+}
+
 // ---------- 初期化 ----------
 load();
 showStorageNotes();
@@ -1495,6 +2023,7 @@ if(state.currentGame){
   // showSetup() を通して下部タブも表示する（buildSetup は showSetup 内でも呼ばれる）
   showSetup();
 }
+syncInit();
 </script>
 <script>
 // Service Worker: ページ一式を端末に保持し、オフラインでも開けるようにする（記録は localStorage 側）
