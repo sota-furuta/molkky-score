@@ -184,6 +184,7 @@
       <button class="chip" id="mode-team">チーム戦</button>
     </div>
     <p class="notice hidden" id="setup-set-note" style="font-weight:700;"></p>
+    <button class="btn sub hidden" id="setup-set-reset" style="margin:-4px 0 10px;">新しい試合として始める（第1セットから）</button>
     <div id="name-chips"></div>
     <div id="setup-solo">
       <label for="player-count">プレイヤー人数</label>
@@ -596,6 +597,7 @@ function nextSetInfo(mode, names, teams){
 var setupPrefillNames=null, setupPrefillTeams=null;
 var teamCountsSourceKey=null; // メンバー人数をプリフィル元から初期化したときの元データのキー（同じ元なら利用者の増減操作を保持する）
 var soloSourceKey=null; // 個人戦のプリフィル元のキー（元が変わったときだけ、欄の保持値を捨てて新しいプリフィルで作り直す）
+var setResetMode=null; // 「新しい試合として始める」を押したモード（開始時にセット番号を1へ戻す。編集・モード切替・再表示で解除）
 function computeSetupPrefill(){
   setupPrefillNames=null; setupPrefillTeams=null;
   if(state.lastNames.length && nextSetInfo("solo", state.lastNames, null)){
@@ -614,6 +616,16 @@ function hideSetNote(){
   var note=el("setup-set-note"); if(!note) return;
   note.textContent="";
   note.classList.add("hidden");
+  // リセット指定は、編集されたら解除する。その場合に同じ画面でもう一度押せるよう、
+  // ボタンの表示はここでも継続の有無（プリフィルでの判定）で出し直す（updateSetNote と同じ基準）
+  setResetMode=null;
+  var rb=el("setup-set-reset");
+  if(rb){
+    var raw=null;
+    if(setupMode==="team" && setupPrefillTeams) raw=nextSetInfo("team", setupPrefillTeams.names, setupPrefillTeams.members);
+    if(setupMode==="solo" && setupPrefillNames) raw=nextSetInfo("solo", setupPrefillNames, null);
+    rb.classList.toggle("hidden", !raw);
+  }
 }
 // 現在の入力欄がプリフィル（逆順の並び）のままかどうか。編集されていたら false
 function fieldsMatchPrefill(){
@@ -641,10 +653,12 @@ function fieldsMatchPrefill(){
 }
 function updateSetNote(){
   var note=el("setup-set-note"); if(!note) return;
-  var info=null;
-  // 注記は「プリフィルがそのまま欄に入っている」ときだけ出す（編集後にモード切替等で古い注記が戻らないように）
-  if(setupMode==="team" && setupPrefillTeams && fieldsMatchPrefill()) info=nextSetInfo("team", setupPrefillTeams.names, setupPrefillTeams.members);
-  if(setupMode==="solo" && setupPrefillNames && fieldsMatchPrefill()) info=nextSetInfo("solo", setupPrefillNames, null);
+  var info=null, infoRaw=null;
+  // infoRaw＝プリフィル時点でセット継続が成立するか（リセットボタンの表示判定に使う）
+  // 注記の文面は「プリフィルがそのまま欄に入っている」ときだけ出す（編集後にモード切替等で古い注記が戻らないように）
+  if(setupMode==="team" && setupPrefillTeams){ infoRaw=nextSetInfo("team", setupPrefillTeams.names, setupPrefillTeams.members); if(fieldsMatchPrefill()) info=infoRaw; }
+  if(setupMode==="solo" && setupPrefillNames){ infoRaw=nextSetInfo("solo", setupPrefillNames, null); if(fieldsMatchPrefill()) info=infoRaw; }
+  var rb=el("setup-set-reset");
   if(info){
     note.textContent="前回と同じメンバーです。第"+info.set+"セットとして、開始順を逆順にしました（公式ルールではセットごとに逆順）";
     note.classList.remove("hidden");
@@ -652,6 +666,8 @@ function updateSetNote(){
     note.textContent="";
     note.classList.add("hidden");
   }
+  // リセットボタンは、文面が隠れる編集（開始順を手で戻す等）をしても出し続ける。開始時の判定で継続になる限り、リセットの行き先が必要なため
+  if(rb){ if(infoRaw) rb.classList.remove("hidden"); else rb.classList.add("hidden"); }
 }
 function buildSetup(){
   computeSetupPrefill();
@@ -851,7 +867,7 @@ el("btn-start").addEventListener("click", function(){
     }
     state.lastTeams={ names:teamNames.slice(), members:teams.map(function(m){ return m.slice(); }) };
     var tinfo=nextSetInfo("team", teamNames, teams);
-    state.currentGame={ id:uid(), mode:"team", players:teamNames, teams:teams, throws:[], inHistory:false, set:(tinfo?tinfo.set:1) };
+    state.currentGame={ id:uid(), mode:"team", players:teamNames, teams:teams, throws:[], inHistory:false, set:(setResetMode==="team" ? 1 : (tinfo?tinfo.set:1)) };
   }else{
     var n=parseInt(el("player-count").value,10), names=[];
     for(var i=0;i<n;i++){
@@ -860,10 +876,19 @@ el("btn-start").addEventListener("click", function(){
     }
     state.lastNames=names.slice();
     var sinfo=nextSetInfo("solo", names, null);
-    state.currentGame={ id:uid(), players:names, throws:[], inHistory:false, set:(sinfo?sinfo.set:1) };
+    state.currentGame={ id:uid(), players:names, throws:[], inHistory:false, set:(setResetMode==="solo" ? 1 : (sinfo?sinfo.set:1)) };
   }
+  setResetMode=null; // リセット指定は開始で消費する
   resumedGame=false; // 新規開始したゲームは「前回の続き」ではない
   save(); showMain(); switchTab("battle");
+});
+el("setup-set-reset").addEventListener("click", function(){
+  // セットをリセットして新しい試合にする（メンバーと開始順は入力のまま、番号だけ第1セットへ）
+  setResetMode=setupMode;
+  var note=el("setup-set-note");
+  note.textContent="新しい試合として、第1セットから始めます（開始順は入力のまま）";
+  note.classList.remove("hidden");
+  el("setup-set-reset").classList.add("hidden");
 });
 el("btn-howto-setup").addEventListener("click", function(){
   // セットアップから遊び方だけ見る簡易表示
@@ -934,7 +959,7 @@ function render(){
   updateWakeLock();
 }
 var lastThrowCount=-1, lastThrowerKey=null, nextBannerTimer=null;
-function showNextBanner(text, subText){
+function showNextBanner(text, subText, remainText){
   var b=el("next-banner"); if(!b) return;
   b.textContent="";
   var main=document.createElement("span");
@@ -945,6 +970,12 @@ function showNextBanner(text, subText){
     sub.className="nb-sub";
     sub.textContent=subText;
     b.appendChild(sub);
+  }
+  if(remainText){
+    var rem=document.createElement("span");
+    rem.className="nb-sub";
+    rem.textContent=remainText;
+    b.appendChild(rem);
   }
   b.classList.add("show");
   if(nextBannerTimer) clearTimeout(nextBannerTimer);
@@ -1006,8 +1037,9 @@ function renderBattle(){
   // 表示中のバナーが古くなるケース（Undo・修正で投げ手が変わった・試合が終わった）では即座に消す
   if(c.finished || g.throws.length<lastThrowCount || (g.throws.length===lastThrowCount && lastThrowerKey!==null && throwerKey!==lastThrowerKey)) hideNextBanner();
   if(lastThrowCount>=0 && g.throws.length>lastThrowCount && !c.finished && throwerKey!==lastThrowerKey){
-    if(team) showNextBanner("次は "+nextMemberName(g, c.current), "（"+g.players[c.current]+"）");
-    else showNextBanner("次は "+g.players[c.current]);
+    var remainTxt="（あと"+(50-c.totals[c.current])+"点）";
+    if(team) showNextBanner("次は "+nextMemberName(g, c.current), "（"+g.players[c.current]+"）", remainTxt);
+    else showNextBanner("次は "+g.players[c.current], null, remainTxt);
   }
   if(lastThrowerKey!==null && lastThrowerKey!=="finished" && throwerKey!==lastThrowerKey && !c.finished){
     hero.classList.remove("turn-flash"); void hero.offsetWidth; hero.classList.add("turn-flash");
