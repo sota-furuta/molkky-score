@@ -154,6 +154,9 @@
   .team-block .tnm-in{background:var(--accent-bg); border:2px solid var(--accent); font-weight:700;}
   .team-block .tnm-in::placeholder{opacity:.95;}
   .team-block label.tnm-lab{color:var(--accent); font-weight:700; font-size:15px;}
+  /* 人数・チーム数の選択欄も「設定側」として同じ色分けにする（名前の欄との境目を色で分ける） */
+  select.cnt-sel{background:var(--accent-bg); border:2px solid var(--accent); font-weight:700;}
+  label.cnt-lab{color:var(--accent); font-weight:700; font-size:15px;}
   .team-block:first-child{border-top:none; margin-top:2px; padding-top:0;}
   .mini-btn{min-height:48px; padding:6px 12px; font-size:14px; font-weight:700; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
   .sb-members{display:block; font-size:12px; font-weight:400; color:var(--muted); white-space:normal; word-break:break-all;}
@@ -192,13 +195,13 @@
     <button class="btn sub hidden" id="setup-set-reset" style="margin:8px 0 10px;">新しい試合として始める（第1セットから）</button>
     <div id="name-chips"></div>
     <div id="setup-solo">
-      <label for="player-count">プレイヤー人数</label>
-      <select id="player-count"></select>
+      <label for="player-count" class="cnt-lab">プレイヤー人数</label>
+      <select id="player-count" class="cnt-sel"></select>
       <div id="name-fields"></div>
     </div>
     <div id="setup-team" class="hidden">
-      <label for="team-count">チーム数</label>
-      <select id="team-count"></select>
+      <label for="team-count" class="cnt-lab">チーム数</label>
+      <select id="team-count" class="cnt-sel"></select>
       <div id="team-fields"></div>
     </div>
     <button class="btn sub" id="btn-shuffle">投げる順番を運で決める</button>
