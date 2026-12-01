@@ -919,6 +919,18 @@ function runRoulette(labels, finalLabels, applyFn){
   openModal('<div class="m-title" id="roulette-title">投げる順番を決めています…</div><div class="roulette-list" id="roulette-list"></div>');
   var delays=[70,70,70,70,70,90,90,110,140,180,240];
   var step=0;
+  var prevOrder=null;
+  // 次に表示する並び。前の並びと同じだと「回っていない」ように見えるため、必ず違う並びにする。
+  // 2つのときは可能な並びが2通りしかないので、毎回入れ替えて交互に見せる（コイントス的な演出になる）
+  function nextOrder(){
+    if(labels.length===2) return prevOrder ? [prevOrder[1], prevOrder[0]] : labels.slice();
+    var cand=null, tries=0;
+    do{
+      cand=shuffleArray(labels.slice());
+      tries++;
+    }while(prevOrder && tries<8 && cand.every(function(v, i){ return v===prevOrder[i]; }));
+    return cand;
+  }
   function render(order, decided){
     var box=el("roulette-list"); if(!box) return;
     box.innerHTML="";
@@ -934,7 +946,8 @@ function runRoulette(labels, finalLabels, applyFn){
   function tick(){
     if(!el("overlay").classList.contains("open") || !el("roulette-list")){ shuffling=false; return; }
     if(step<delays.length){
-      render(shuffleArray(labels.slice()), false);
+      prevOrder=nextOrder();
+      render(prevOrder, false);
       setTimeout(tick, delays[step]);
       step++;
     }else{
