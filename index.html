@@ -967,7 +967,7 @@ function renderBattle(){
       for(var ti=0; ti<g.players.length; ti++){
         if(!c.disqualified[ti] && (topI<0 || c.totals[ti]>c.totals[topI])) topI=ti;
       }
-      if(topI>=0) note+="（ラウンド "+c.nextRound+"・現在"+g.players[topI]+(isTeamGame(g)?"":"さん")+"がトップ）";
+      if(topI>=0) note+="（ラウンド "+c.nextRound+"・現在"+g.players[topI]+"がトップ）";
     }
     el("resume-note").textContent=note;
   }
@@ -994,7 +994,7 @@ function renderBattle(){
   // 表示中のバナーが古くなるケース（Undo・修正で投げ手が変わった・試合が終わった）では即座に消す
   if(c.finished || g.throws.length<lastThrowCount || (g.throws.length===lastThrowCount && lastThrowerKey!==null && throwerKey!==lastThrowerKey)) hideNextBanner();
   if(lastThrowCount>=0 && g.throws.length>lastThrowCount && !c.finished && throwerKey!==lastThrowerKey){
-    showNextBanner(team ? ("次は "+nextMemberName(g, c.current)+"さん（"+g.players[c.current]+"）") : ("次は "+g.players[c.current]+"さん"));
+    showNextBanner(team ? ("次は "+nextMemberName(g, c.current)+"（"+g.players[c.current]+"）") : ("次は "+g.players[c.current]));
   }
   if(lastThrowerKey!==null && lastThrowerKey!=="finished" && throwerKey!==lastThrowerKey && !c.finished){
     hero.classList.remove("turn-flash"); void hero.offsetWidth; hero.classList.add("turn-flash");
@@ -1374,7 +1374,7 @@ function askScore(score){
   var g=state.currentGame; if(!g) return;
   var pv=previewThrow(score);
   pendingScore=score;
-  var who = isTeamGame(g) ? (esc(g.players[pv.p])+'の'+esc(nextMemberName(g, pv.p))+'さん') : (esc(g.players[pv.p])+'さん');
+  var who = isTeamGame(g) ? (esc(g.players[pv.p])+'の'+esc(nextMemberName(g, pv.p))) : esc(g.players[pv.p]);
   var html='<div class="m-title">'+who+'に '+score+'点で記録しますか？</div>';
   html+='<div class="m-preview">記録後の合計 <b>'+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
   if(pv.event==="bust") html+='<div class="m-warn bust">⚠ 50点を超えるため'+(isTeamGame(g)?"チームが":"")+'バーストし、25点に戻ります</div>';
@@ -1453,8 +1453,8 @@ function editWarnings(g, before, sim, score){
   var names=g.players, p=g.throws[editThrowIndex].p;
   var team=isTeamGame(g);
   // チーム戦では予告の主語をチーム名にする（例：「この修正で、赤組がバーストし、25点に戻ります」）
-  function subj(n){ return team ? n+"が" : n+"さんが"; }
-  function poss(n){ return team ? n+"の" : n+"さんの"; }
+  function subj(n){ return n+"が"; }
+  function poss(n){ return n+"の"; }
   var warns=[];
   function bustCount(c, i){ var n=0; c.computed.forEach(function(t){ if(t.p===i && t.event==="bust") n++; }); return n; }
   // 勝敗の変化（終了／再開／勝者の交代）
@@ -1470,7 +1470,7 @@ function editWarnings(g, before, sim, score){
   }else if(before.finished && !sim.finished){
     warns.push({cls:"", text:"この修正で勝者がいなくなり、試合が再開します"});
   }else if(before.finished && sim.finished && before.winner!==sim.winner){
-    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+(team?"":"さん")+"に変わります"});
+    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+"に変わります"});
   }
   // 失格の変化（新たに失格／失格の取り消し）
   for(var i=0;i<names.length;i++){
@@ -1519,7 +1519,7 @@ function selectEditScore(score){
 function openEditPad(idx){
   editThrowIndex=idx; editSelectedScore=null;
   var g=state.currentGame; var t=g.throws[idx];
-  var editTitle = isTeamGame(g) ? (esc(g.players[t.p])+'（'+esc(memberNameForThrow(g, idx))+'）の得点を修正') : (esc(g.players[t.p])+'さんの得点を修正');
+  var editTitle = isTeamGame(g) ? (esc(g.players[t.p])+'（'+esc(memberNameForThrow(g, idx))+'）の得点を修正') : (esc(g.players[t.p])+'の得点を修正');
   var html='<div class="m-title">'+editTitle+'</div><div class="m-preview">現在 '+t.s+'点</div><div class="pad-grid" style="margin-top:12px;">';
   for(var i=1;i<=12;i++) html+='<button data-sc="'+i+'" style="min-height:54px;font-size:22px;font-weight:800;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);">'+i+'</button>';
   html+='</div><button class="zero" data-sc="0" style="width:100%;margin-top:8px;min-height:54px;font-size:22px;font-weight:800;border-radius:10px;border:1px solid var(--danger);background:var(--danger-bg);color:var(--danger);">0（ミス）</button>';
