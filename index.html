@@ -26,8 +26,8 @@
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
   body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--text);}
   .wrap{max-width:560px; margin:0 auto; padding:16px 14px 190px;}
-  /* 入力パッド表示時：パッド実高(約276px)＋タブバー(64px)＋余裕を確保し、下部ボタンが隠れないようにする */
-  #view-main.pad-shown{padding-bottom:calc(276px + 64px + 32px + env(safe-area-inset-bottom, 0px));}
+  /* 入力パッド表示時：パッド実高(約226px)＋タブバー(64px)＋余裕を確保し、下部ボタンが隠れないようにする */
+  #view-main.pad-shown{padding-bottom:calc(226px + 64px + 32px + env(safe-area-inset-bottom, 0px));}
   h1{font-size:24px; margin:4px 0 6px;}
   h2{font-size:19px; margin:18px 0 8px;}
   .notice{font-size:13px; color:var(--muted); margin:0 0 14px; line-height:1.5;}
@@ -63,12 +63,12 @@
   .tag.dq{background:var(--danger-bg); color:var(--danger);}
   .misses{font-size:13px; color:var(--danger); white-space:nowrap;}
   /* input pad */
-  .pad{position:fixed; left:0; right:0; bottom:64px; background:var(--surface); border-top:1px solid var(--border); padding:10px 12px calc(10px + env(safe-area-inset-bottom)); z-index:30;}
+  .pad{position:fixed; left:0; right:0; bottom:64px; background:var(--surface); border-top:1px solid var(--border); padding:8px 12px calc(8px + env(safe-area-inset-bottom)); z-index:30;}
   .pad-inner{max-width:560px; margin:0 auto;}
-  .pad-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:8px;}
-  .pad button{min-height:58px; font-size:26px; font-weight:800; border-radius:12px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
+  .pad-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:6px;}
+  .pad button{min-height:48px; font-size:24px; font-weight:800; border-radius:12px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
   .pad button:active{background:var(--accent); color:var(--accent-text);}
-  .pad .zero{width:100%; margin-top:8px; background:var(--danger-bg); color:var(--danger); border-color:var(--danger);}
+  .pad .zero{width:100%; margin-top:6px; background:var(--danger-bg); color:var(--danger); border-color:var(--danger);}
   /* tab bar */
   .tabbar{position:fixed; left:0; right:0; bottom:0; height:64px; background:var(--surface); border-top:1px solid var(--border); display:flex; z-index:40;}
   .tabbar button{flex:1; background:none; border:none; border-top:3px solid transparent; font-size:13px; font-weight:700; color:var(--muted); cursor:pointer;}
@@ -484,7 +484,7 @@ function uid(){ return "g"+Date.now().toString(36)+Math.floor(Math.random()*1000
 // ---------- DOM ----------
 function el(id){ return document.getElementById(id); }
 var currentTab="battle";
-var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null, statsPeriod="all", statsMode="all", statsSort="wins", statsSortDir="desc";
+var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null, statsPeriod="all", statsMode="all", statsSort="wins", statsSortDir="desc", statsPerson="";
 var histVisibleCount=10; // 履歴の段階表示：初期表示件数
 var resumedGame=false; // 起動時に保存済みの進行中ゲームを再開したかどうか（「前回の続きです」用）
 
@@ -1066,15 +1066,30 @@ function renderStats(){
   scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
   if(games.length===0){ el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
   var list=sortStatsList(computeStats(statsGameMatch));
-  // KPIカード：絞り込み中の全員分の合計から計算した全体の数字（表の前に要点だけを大きく出す）
-  var totThrows=0, totSum=0, totMiss=0, totBust=0;
-  list.forEach(function(s){ totThrows+=s.throwCount; totSum+=s.throwSum; totMiss+=s.missCount; totBust+=s.busts; });
-  el("stats-kpi").innerHTML='<p class="notice" style="margin:0 0 6px; font-weight:700;">全員のまとめ</p><div class="kpi-grid">'+
-    kpiCard("1投平均", totThrows ? (totSum/totThrows).toFixed(1) : "—", totThrows ? "点" : "")+
-    kpiCard("ミス率", totThrows ? Math.round(totMiss/totThrows*100)+"%" : "—", "")+
-    kpiCard("バースト率", totThrows ? Math.round(totBust/totThrows*100)+"%" : "—", "")+
+  // KPIカード：全員合計か、選んだ1人の数字を出す（期間・形式の絞り込みに連動。選んだ人が絞り込みに居ないときは全員表示に倒し、選択自体は保持する）
+  var person=null;
+  list.forEach(function(s){ if(s.name===statsPerson) person=s; });
+  var totThrows, perAvg, missPct, bustPct;
+  if(person){
+    totThrows=person.throwCount;
+    perAvg=person.perThrowAvg; missPct=person.missRate;
+    bustPct=person.throwCount ? person.busts/person.throwCount*100 : 0;
+  } else {
+    var tT=0, tS=0, tM=0, tB=0;
+    list.forEach(function(s){ tT+=s.throwCount; tS+=s.throwSum; tM+=s.missCount; tB+=s.busts; });
+    totThrows=tT;
+    perAvg=tT ? tS/tT : 0; missPct=tT ? tM/tT*100 : 0; bustPct=tT ? tB/tT*100 : 0;
+  }
+  var opts='<option value="">全員</option>'+list.map(function(s){ return '<option value="'+esc(s.name)+'">'+esc(s.name)+'</option>'; }).join("");
+  el("stats-kpi").innerHTML='<p class="notice" style="margin:0 0 6px; font-weight:700;">まとめ <select id="stats-person" style="width:auto; display:inline-block; font-size:15px; padding:4px 8px;">'+opts+'</select></p><div class="kpi-grid">'+
+    kpiCard("1投平均", totThrows ? perAvg.toFixed(1) : "—", totThrows ? "点" : "")+
+    kpiCard("ミス率", totThrows ? Math.round(missPct)+"%" : "—", "")+
+    kpiCard("バースト率", totThrows ? Math.round(bustPct)+"%" : "—", "")+
     kpiCard("総投げ数", totThrows ? totThrows : "—", totThrows ? "投" : "")+
     '</div>';
+  var personSel=el("stats-person");
+  personSel.value = person ? statsPerson : "";
+  personSel.addEventListener("change", function(){ statsPerson=this.value; renderStats(); });
   var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["throws","総投げ数"],["perThrow","1投平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
   var html='<table class="rounds"><tr>';
   cols.forEach(function(c){
