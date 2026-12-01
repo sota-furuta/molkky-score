@@ -77,7 +77,17 @@
   table.rounds{width:100%; border-collapse:collapse; font-size:15px;}
   table.rounds th, table.rounds td{border:1px solid var(--border); padding:6px 4px; text-align:center;}
   table.rounds th{background:var(--surface2); font-size:13px; word-break:break-all;}
-  table.rounds td .sc{font-size:19px; font-weight:800; display:block; min-height:28px;}
+  table.rounds td .sc{display:inline-block; min-width:38px; padding:2px 10px; border-radius:999px; background:var(--accent); color:var(--accent-text); font-size:16px; font-weight:800; text-align:center;}
+  table.rounds td .sc.miss{background:var(--danger); color:#fff;}
+  @media (prefers-color-scheme: dark){
+    /* ダーク時は --danger が明るく白文字と弱いため、ミスチップだけ濃い赤にする */
+    table.rounds td .sc.miss{background:#a5271f; color:#fff;}
+  }
+  .kpi-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:0 0 12px;}
+  .kpi-card{background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px;}
+  .kpi-label{font-size:13px; color:var(--muted);}
+  .kpi-value{font-size:24px; font-weight:800; color:var(--accent); margin-top:2px;}
+  .kpi-value small{font-size:14px; font-weight:700;}
   table.rounds td .cum{font-size:12px; color:var(--muted); display:block;}
   table.rounds td button.cell{all:unset; display:block; width:100%; min-height:48px; cursor:pointer;}
   table.rounds tr.total td{background:var(--surface2); font-weight:800;}
@@ -180,6 +190,7 @@
     <div class="hero" id="hero"></div>
     <p class="notice" id="round-label" style="margin:0 0 8px; font-weight:700;"></p>
     <div id="scoreboard"></div>
+    <div id="battle-history" style="overflow-x:auto;"></div>
     <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
     <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
   </section>
@@ -223,6 +234,7 @@
       </label>
     </div>
     <p class="notice" id="stats-scope"></p>
+    <div id="stats-kpi"></div>
     <div id="stats-list" style="overflow-x:auto;"></div>
     <button class="btn sub hidden" id="btn-copy-stats" style="margin-top:12px;">成績をコピー</button>
   </section>
@@ -733,6 +745,7 @@ function renderBattle(){
   if(!g){
     el("resume-note").classList.add("hidden");
     el("round-label").textContent="";
+    el("battle-history").innerHTML="";
     hero.innerHTML='<div class="hlabel">進行中のゲームはありません</div>';
     sb.innerHTML='<button class="btn" onclick="backToSetup()">セットアップへ戻る</button>';
     el("btn-undo").disabled=true; return;
@@ -783,6 +796,7 @@ function renderBattle(){
     html+='</div>';
   });
   sb.innerHTML=html;
+  el("battle-history").innerHTML=battleHistoryHTML(g);
   el("btn-undo").disabled = g.throws.length===0;
 }
 function backToSetup(){ showSetup(); }
@@ -802,7 +816,7 @@ function roundsTableHTML(game, readonly){
     for(var p=0;p<game.players.length;p++){
       var cell=(byRound[r]||{})[p];
       if(!cell){ html+='<td></td>'; continue; }
-      var t=cell.t, inner='<span class="sc">'+t.s+'</span><span class="cum">計'+t.totalAfter+'</span>';
+      var t=cell.t, inner='<span class="sc'+(t.s===0?' miss':'')+'">'+t.s+'</span><span class="cum">計'+t.totalAfter+'</span>';
       if(isTeamGame(game)) inner+='<span class="cum">'+esc(memberNameForThrow(game, cell.idx))+'</span>';
       if(t.event==="bust") inner+='<span class="mark bust">バースト</span>';
       if(t.event==="win"||t.event==="lastwin") inner+='<span class="mark win">勝利</span>';
@@ -816,6 +830,26 @@ function roundsTableHTML(game, readonly){
   c.totals.forEach(function(v){ html+='<td>'+v+'</td>'; });
   html+='</tr></table>';
   return html;
+}
+// 対戦画面に出す投擲履歴（チップだけのコンパクトな表。修正は「現在のゲーム」タブで行う）
+function battleHistoryHTML(game){
+  var c=computeGame(game.players.length, game.throws);
+  if(game.throws.length===0) return "";
+  var maxRound=1; c.computed.forEach(function(t){ if(t.round>maxRound) maxRound=t.round; });
+  var byRound={};
+  c.computed.forEach(function(t){ (byRound[t.round]=byRound[t.round]||{})[t.p]=t; });
+  var html='<p class="notice" style="margin:12px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">修正は「現在のゲーム」タブで</span></p><table class="rounds"><tr><th></th>';
+  game.players.forEach(function(n){ html+='<th>'+esc(n)+'</th>'; });
+  html+='</tr>';
+  for(var r=1;r<=maxRound;r++){
+    html+='<tr><th>'+r+'</th>';
+    for(var p=0;p<game.players.length;p++){
+      var t=(byRound[r]||{})[p];
+      html+= t ? '<td><span class="sc'+(t.s===0?' miss':'')+'">'+t.s+'</span></td>' : '<td></td>';
+    }
+    html+='</tr>';
+  }
+  return html+'</table>';
 }
 function renderRounds(){
   var box=el("rounds-container");
@@ -1021,11 +1055,20 @@ function renderStats(){
   el("stats-period").value=statsPeriod;
   el("stats-mode").value=statsMode;
   var box=el("stats-list"), scope=el("stats-scope");
-  if(state.history.length===0){ scope.textContent=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
+  if(state.history.length===0){ scope.textContent=""; el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
   var games=state.history.filter(statsGameMatch);
   scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
-  if(games.length===0){ box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
+  if(games.length===0){ el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
   var list=sortStatsList(computeStats(statsGameMatch));
+  // KPIカード：絞り込み中の全員分の合計から計算した全体の数字（表の前に要点だけを大きく出す）
+  var totThrows=0, totSum=0, totMiss=0, totBust=0;
+  list.forEach(function(s){ totThrows+=s.throwCount; totSum+=s.throwSum; totMiss+=s.missCount; totBust+=s.busts; });
+  el("stats-kpi").innerHTML='<p class="notice" style="margin:0 0 6px; font-weight:700;">全員のまとめ</p><div class="kpi-grid">'+
+    kpiCard("1投平均", totThrows ? (totSum/totThrows).toFixed(1) : "—", totThrows ? "点" : "")+
+    kpiCard("ミス率", totThrows ? Math.round(totMiss/totThrows*100)+"%" : "—", "")+
+    kpiCard("バースト率", totThrows ? Math.round(totBust/totThrows*100)+"%" : "—", "")+
+    kpiCard("総投げ数", totThrows ? totThrows : "—", totThrows ? "投" : "")+
+    '</div>';
   var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["throws","総投げ数"],["perThrow","1投平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
   var html='<table class="rounds"><tr>';
   cols.forEach(function(c){
@@ -1051,6 +1094,9 @@ function renderStats(){
       renderStats();
     });
   });
+}
+function kpiCard(label, value, unit){
+  return '<div class="kpi-card"><div class="kpi-label">'+label+'</div><div class="kpi-value">'+value+(unit?'<small> '+unit+'</small>':'')+'</div></div>';
 }
 // 成績のコピー用テキスト（画面と同じ絞り込み・並び順で、表と同じ項目を1人1行にする）
 function buildStatsText(){
