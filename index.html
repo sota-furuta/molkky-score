@@ -83,11 +83,15 @@
     /* ダーク時は --danger が明るく白文字と弱いため、ミスチップだけ濃い赤にする */
     table.rounds td .sc.miss{background:#a5271f; color:#fff;}
   }
-  .kpi-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:0 0 12px;}
-  .kpi-card{background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px;}
-  .kpi-label{font-size:13px; color:var(--muted);}
-  .kpi-value{font-size:24px; font-weight:800; color:var(--accent); margin-top:2px;}
-  .kpi-value small{font-size:14px; font-weight:700;}
+  .kpi-grid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:0 0 12px;}
+  .kpi-card{background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:8px 4px; text-align:center;}
+  .kpi-label{font-size:11px; color:var(--muted); white-space:nowrap;}
+  .kpi-value{font-size:19px; font-weight:800; color:var(--accent); margin-top:2px; white-space:nowrap;}
+  .kpi-value small{font-size:11px; font-weight:700;}
+  .hist-body{overflow:auto; max-height:40vh;}
+  .hist-body table.rounds tr:first-child th{position:sticky; top:0; z-index:2;}
+  .hist-body table.rounds th:first-child{position:sticky; left:0; z-index:1;}
+  .hist-body table.rounds tr:first-child th:first-child{z-index:3;}
   table.rounds td .cum{font-size:12px; color:var(--muted); display:block;}
   table.rounds td button.cell{all:unset; display:block; width:100%; min-height:48px; cursor:pointer;}
   table.rounds tr.total td{background:var(--surface2); font-weight:800;}
@@ -190,7 +194,7 @@
     <div class="hero" id="hero"></div>
     <p class="notice" id="round-label" style="margin:0 0 8px; font-weight:700;"></p>
     <div id="scoreboard"></div>
-    <div id="battle-history" style="overflow-x:auto;"></div>
+    <div id="battle-history"></div>
     <button class="btn sub" id="btn-undo">↩ 元に戻す（Undo）</button>
     <button class="btn danger" id="btn-newgame">新しいゲームを始める</button>
   </section>
@@ -797,6 +801,8 @@ function renderBattle(){
   });
   sb.innerHTML=html;
   el("battle-history").innerHTML=battleHistoryHTML(g);
+  var hb=el("battle-history").querySelector(".hist-body");
+  if(hb) hb.scrollTop=hb.scrollHeight;
   el("btn-undo").disabled = g.throws.length===0;
 }
 function backToSetup(){ showSetup(); }
@@ -838,7 +844,7 @@ function battleHistoryHTML(game){
   var maxRound=1; c.computed.forEach(function(t){ if(t.round>maxRound) maxRound=t.round; });
   var byRound={};
   c.computed.forEach(function(t){ (byRound[t.round]=byRound[t.round]||{})[t.p]=t; });
-  var html='<p class="notice" style="margin:12px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">修正は「現在のゲーム」タブで</span></p><table class="rounds"><tr><th></th>';
+  var html='<p class="notice" style="margin:12px 0 6px; font-weight:700;">投擲履歴 <span style="font-weight:400; font-size:12px; color:var(--muted);">修正は「現在のゲーム」タブで</span></p><div class="hist-body"><table class="rounds"><tr><th></th>';
   game.players.forEach(function(n){ html+='<th>'+esc(n)+'</th>'; });
   html+='</tr>';
   for(var r=1;r<=maxRound;r++){
@@ -849,7 +855,7 @@ function battleHistoryHTML(game){
     }
     html+='</tr>';
   }
-  return html+'</table>';
+  return html+'</table></div>';
 }
 function renderRounds(){
   var box=el("rounds-container");
