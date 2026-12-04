@@ -36,6 +36,13 @@
   label{font-size:14px; color:var(--muted); display:block; margin:10px 0 4px;}
   input[type=text]{width:100%; font-size:17px; padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text);}
   input[type=text]::placeholder{color:var(--muted); opacity:.75;}
+  /* 名前欄の右端の×ボタン（1タップで消せるように） */
+  .nm-wrap{position:relative;}
+  .nm-wrap input[type=text]{padding-right:46px;}
+  .nm-clear{position:absolute; right:6px; top:50%; transform:translateY(-50%); width:36px; height:36px; border-radius:50%; border:1px solid var(--border); background:var(--surface2); color:var(--muted); font-size:16px; font-weight:700; cursor:pointer; display:none; align-items:center; justify-content:center; padding:0;}
+  .nm-clear.show{display:flex;}
+  /* 見た目の円は36pxのまま、当たり判定だけ48pxに広げる */
+  .nm-clear::after{content:""; position:absolute; inset:-6px;}
   select{font-size:17px; padding:10px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text); width:100%;}
   .btn{display:block; width:100%; min-height:56px; font-size:18px; font-weight:700; border:none; border-radius:12px; background:var(--accent); color:var(--accent-text); cursor:pointer; margin-top:14px;}
   .battle-actions{display:flex; gap:8px; margin-top:10px;}
@@ -532,6 +539,23 @@ function showSanitizeNote(){
 }
 
 // ---------- セットアップ ----------
+// 名前欄を、右端の×ボタン（タップで一気に消す）付きのラッパーで包む。
+// ×を押すと値を空にして input イベントを流すので、戦績表示・チップ・セット注記などの既存の連動はそのまま動く
+function wrapNameInput(inp){
+  var wrap=document.createElement("div"); wrap.className="nm-wrap";
+  var btn=document.createElement("button");
+  btn.type="button"; btn.className="nm-clear"; btn.textContent="×"; btn.setAttribute("aria-label","名前を消す");
+  btn.addEventListener("click", function(){
+    inp.value="";
+    inp.dispatchEvent(new Event("input",{bubbles:true}));
+    btn.classList.remove("show");
+    inp.focus();
+  });
+  inp.addEventListener("input", function(){ btn.classList.toggle("show", inp.value!==""); });
+  wrap.appendChild(inp); wrap.appendChild(btn);
+  if(inp.value!=="") btn.classList.add("show");
+  return wrap;
+}
 var setupMode="solo"; // "solo"=個人戦 / "team"=チーム戦（既定は個人戦）
 var setupNameTarget=null; // 名前チップの入力先（最後にフォーカスした名前欄。チップを押すたびに次の欄へ進む）
 // チップから消した名前（この端末だけの設定として保存する。履歴自体は消さない。再びその名前でゲームを始めると戻る）
@@ -779,7 +803,7 @@ function buildNameFields(){
     inp.classList.add("nm-in");
     inp.addEventListener("focus", function(){ setupNameTarget=this; });
     (function(idx){ inp.addEventListener("input", function(){ updateNameStats(); renderNameChips(); hideSetNote(); }); })(i);
-    box.appendChild(inp);
+    box.appendChild(wrapNameInput(inp));
     var stat=document.createElement("div"); stat.className="name-stat"; stat.id="stat-"+i;
     box.appendChild(stat);
   }
@@ -838,7 +862,7 @@ function buildTeamFields(){
       : (setupPrefillTeams ? setupPrefillTeams.names[i]
       : (state.lastTeams && state.lastTeams.names[i] && !isDefaultTeamName(state.lastTeams.names[i]) ? state.lastTeams.names[i] : "")));
     tinp.value=prevT||"";
-    block.appendChild(tinp);
+    block.appendChild(wrapNameInput(tinp));
     var mc=teamMemberCounts[i]||2;
     for(var j=0;j<mc;j++){
       counter++;
@@ -853,7 +877,7 @@ function buildTeamFields(){
         : (state.lastTeams && state.lastTeams.members[i] && state.lastTeams.members[i][j] && !isDefaultName(state.lastTeams.members[i][j]) ? state.lastTeams.members[i][j] : "")));
       minp.value=prevM||"";
       (function(inp){ inp.addEventListener("input", function(){ updateMemberStats(); renderNameChips(); hideSetNote(); }); })(minp);
-      block.appendChild(minp);
+      block.appendChild(wrapNameInput(minp));
       var mstat=document.createElement("div"); mstat.className="name-stat"; mstat.id="mstat-"+i+"-"+j;
       block.appendChild(mstat);
     }
