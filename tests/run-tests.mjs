@@ -240,6 +240,83 @@ function H(players, list, extra) {
   eq2(cs.map(function (s) { return s.name; }).slice(0, 3), ["C", "A", "B"], "S8: 勝率の高いCが先頭、同率のA・Bは登場順");
 }
 
+// ---------- editWarnings（修正時の差分予告）のテスト ----------
+// index.html から isTeamGame / editWarnings の実コードを抜き出して検証する。
+// editWarnings はグローバルな editThrowIndex を参照するため、テストでは引数として差し込む。
+// before / sim は previewEditThrow と同じ組み立て（対象の投げだけ差し替えて computeGame で再計算）。
+const ewCode = ["isTeamGame", "editWarnings"].map(extractFnSync).join("\n");
+function warningsFor(players, list, editIdx, newScore, extra) {
+  const g = { players: players, throws: T(list) };
+  if (extra) { Object.keys(extra).forEach(function (k) { g[k] = extra[k]; }); }
+  const before = computeGame(players.length, g.throws);
+  const simThrows = g.throws.map(function (t, i) { return i === editIdx ? { p: t.p, s: newScore } : { p: t.p, s: t.s }; });
+  const sim = computeGame(players.length, simThrows);
+  const fn = new Function("editThrowIndex", ewCode + "\nreturn editWarnings;")(editIdx);
+  return fn(g, before, sim, newScore);
+}
+let pass5 = 0, fail5 = 0;
+function eq5(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass5++; }
+  else { fail5++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
+}
+const TEAM_G = { mode: "team", teams: [["a", "b"], ["c", "d"]] };
+
+// --- E1. 修正した投げ自体が50点ちょうどで勝利になる ---
+eq5(warningsFor(["A", "B"], [[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,1]], 8, 2),
+  [{ cls: "win", text: "🏆 50点ちょうどで勝利になります！" }], "E1: 本人の投げで勝利");
+
+// --- E2. 後続の投げで勝利が発生し、もとのバーストが消える ---
+eq5(warningsFor(["A", "B"], [[0,10],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,5]], 0, 9),
+  [{ cls: "win", text: "🏆 この修正で、Aが50点ちょうどで勝利し、試合が終了します" },
+   { cls: "", text: "この修正で、Aのバーストがなくなります" }], "E2: 後続の投げで勝利＋バースト消滅");
+
+// --- E3. 勝者交代（修正前はAの勝利、修正後はBの勝利） ---
+eq5(warningsFor(["A", "B"], [[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,2],[1,2]], 8, 1),
+  [{ cls: "win", text: "🏆 この修正で、勝者がBに変わります" }], "E3: 勝者交代");
+
+// --- E4. 修正した投げ自体が3回目のミスで失格になる（3人戦） ---
+eq5(warningsFor(["A", "B", "C"], [[0,0],[1,5],[2,5],[0,0],[1,5],[2,5],[0,5]], 6, 0),
+  [{ cls: "dq", text: "⚠ ミス3回連続で失格になります" }], "E4: 本人の投げで失格");
+
+// --- E5. 後続の投げで第三者（B）が失格になる ---
+// 修正前はAが途中で勝利し、Bの最後のミスは無効（ignored）。修正で試合が続くと、そのミスが3回連続になってBが失格する
+eq5(warningsFor(["A", "B"], [[0,12],[1,0],[0,12],[1,0],[0,12],[1,5],[0,12],[1,0],[0,2],[1,0],[0,0],[1,0]], 8, 1),
+  [{ cls: "dq", text: "⚠ この修正で、Bがミス3回連続で失格になります" }], "E5: 後続の投げで第三者が失格");
+
+// --- E6. 後続の投げで第三者（B）がバーストし、勝者がいなくなって試合が再開する ---
+eq5(warningsFor(["A", "B"], [[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,2],[1,5]], 8, 1),
+  [{ cls: "", text: "この修正で勝者がいなくなり、試合が再開します" },
+   { cls: "bust", text: "⚠ この修正で、Bがバーストし、25点に戻ります" }], "E6: 後続バースト（第三者）＋再開");
+
+// --- E7. 修正した投げ自体がバーストする ---
+eq5(warningsFor(["A", "B"], [[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,1]], 8, 5),
+  [{ cls: "bust", text: "⚠ 50点を超えるためバーストし、25点に戻ります" }], "E7: 本人の投げでバースト");
+
+// --- E8. 失格が取り消され、試合が再開する ---
+eq5(warningsFor(["A", "B"], [[0,0],[1,5],[0,0],[1,5],[0,0]], 2, 5),
+  [{ cls: "", text: "この修正で勝者がいなくなり、試合が再開します" },
+   { cls: "", text: "この修正で、Aの失格が取り消されます" }], "E8: 失格の取り消し＋再開");
+
+// --- E9. ミス2回連続の状態予告（失格にはならない） ---
+eq5(warningsFor(["A", "B"], [[0,0],[1,5],[0,5]], 2, 0),
+  [{ cls: "dq", text: "⚠ ミス2回連続になります。次にミスすると失格になります" }], "E9: ミス2回連続の予告");
+
+// --- E10. 後続の自分の投げがバーストする（修正した投げ自体はバーストしない） ---
+eq5(warningsFor(["A", "B"], [[0,8],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,5]], 0, 10),
+  [{ cls: "bust", text: "⚠ この修正で、Aがバーストし、25点に戻ります" }], "E10: 後続バースト（本人）");
+
+// --- E11. チーム戦の文言（バースト） ---
+eq5(warningsFor(["赤組", "青組"], [[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,1]], 8, 5, TEAM_G),
+  [{ cls: "bust", text: "⚠ 50点を超えるためチームがバーストし、25点に戻ります" }], "E11: チーム戦のバースト文言");
+
+// --- E12. チーム戦の文言（勝利） ---
+eq5(warningsFor(["赤組", "青組"], [[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1],[0,1]], 8, 2, TEAM_G),
+  [{ cls: "win", text: "🏆 50点ちょうどでチームの勝利になります！" }], "E12: チーム戦の勝利文言");
+
+// --- E13. イベントに変化がなければ予告は空 ---
+eq5(warningsFor(["A", "B"], [[0,5],[1,5],[0,5]], 0, 7), [], "E13: 変化なしは予告なし");
+
 // ============================================================
 // グループ同期（純関数）のテスト
 // ============================================================
@@ -257,7 +334,7 @@ function extractFnSync(name) {
   return html.slice(start, end < 0 ? undefined : end);
 }
 const syncPrelude = ["sanitizePlayers", "sanitizeThrows", "sanitizeTeams", "sanitizeGame", "sanitizeLastTeams", "uid"].map(extractFnSync).join("\n");
-const syncApi = new Function("var sanitizeDroppedCount = 0;\n" + syncPrelude + "\n" + html.slice(syncStart, syncEnd) + "\nreturn { isValidGroupCode: isValidGroupCode, normalizeGroupCode: normalizeGroupCode, diffDeletedIds: diffDeletedIds, mergeSyncDocs: mergeSyncDocs, buildSyncDoc: buildSyncDoc, sanitizeSyncDoc: sanitizeSyncDoc };")();
+const syncApi = new Function("var sanitizeDroppedCount = 0;\nvar sanitizeDroppedDetail = { history: 0, current: 0, throws: 0 };\n" + syncPrelude + "\n" + html.slice(syncStart, syncEnd) + "\nreturn { isValidGroupCode: isValidGroupCode, normalizeGroupCode: normalizeGroupCode, diffDeletedIds: diffDeletedIds, mergeSyncDocs: mergeSyncDocs, buildSyncDoc: buildSyncDoc, sanitizeSyncDoc: sanitizeSyncDoc };")();
 const { isValidGroupCode, normalizeGroupCode, diffDeletedIds, mergeSyncDocs, buildSyncDoc, sanitizeSyncDoc } = syncApi;
 let pass4 = 0, fail4 = 0;
 function eq4(actual, expected, label) {
@@ -465,6 +542,7 @@ if (existsSync(appleIcon)) {
 
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
 console.log("computeStats tests: " + pass2 + " passed, " + fail2 + " failed");
+console.log("editWarnings tests: " + pass5 + " passed, " + fail5 + " failed");
 console.log("sync tests: " + pass4 + " passed, " + fail4 + " failed");
 console.log("PWA tests: " + pass3 + " passed, " + fail3 + " failed");
-process.exit(fail + fail2 + fail3 + fail4 > 0 ? 1 : 0);
+process.exit(fail + fail2 + fail3 + fail4 + fail5 > 0 ? 1 : 0);

@@ -425,7 +425,10 @@ function save(){
 }
 // 保存データの構造検証：壊れたデータでも落ちず、正しい部分だけで起動する
 // sanitizeDroppedCount: 起動時の sanitize で破棄・除去した記録の件数（項目10の通知用）
+// sanitizeDroppedDetail: その内訳（履歴エントリ／進行中のゲーム／投げ）。3つの合計は sanitizeDroppedCount と一致する。
+// 「件」の単位が混ざる（エントリ単位と投げ単位）ため、通知では内訳も併記する
 var sanitizeDroppedCount=0;
+var sanitizeDroppedDetail={ history:0, current:0, throws:0 };
 function sanitizePlayers(list){
   if(!Array.isArray(list) || list.length<2 || list.length>6) return null;
   for(var i=0;i<list.length;i++){ if(typeof list[i]!=="string" || list[i]==="") return null; }
@@ -471,6 +474,7 @@ function sanitizeGame(g, isHistory){
   // エントリが残る場合だけ除去した投げを数える。
   // エントリごと破棄した場合は load 側で1件として数えるので、ここでは数えない（二重数え防止）。
   sanitizeDroppedCount += st.dropped;
+  sanitizeDroppedDetail.throws += st.dropped;
   var out={ id:(typeof g.id==="string" && g.id) ? g.id : uid(), players:players, throws:throws };
   out.set=(typeof g.set==="number" && isFinite(g.set) && g.set>=1) ? Math.min(99, Math.floor(g.set)) : 1;
   if(teams){ out.mode="team"; out.teams=teams; }
@@ -492,10 +496,12 @@ function load(){
     state.lastNames=Array.isArray(d.lastNames) ? d.lastNames.filter(function(n){ return typeof n==="string"; }) : [];
     state.lastTeams=sanitizeLastTeams(d.lastTeams);
     state.currentGame=sanitizeGame(d.currentGame, false);
-    if(d.currentGame && !state.currentGame) sanitizeDroppedCount++;
+    if(d.currentGame && !state.currentGame){ sanitizeDroppedCount++; sanitizeDroppedDetail.current++; }
     var rawHistory=Array.isArray(d.history) ? d.history : [];
     state.history=rawHistory.map(function(h){ return sanitizeGame(h, true); }).filter(function(h){ return h!==null; });
-    sanitizeDroppedCount += rawHistory.length - state.history.length;
+    var droppedHistory = rawHistory.length - state.history.length;
+    sanitizeDroppedCount += droppedHistory;
+    sanitizeDroppedDetail.history += droppedHistory;
   }catch(e){}
 }
 // セットアップの前回入力（チーム名・メンバー名）の復元用検証。壊れていたら null（既定表示に戻る）。
@@ -532,7 +538,12 @@ function showStorageNotes(){
 // 起動時の sanitize で破棄があったときだけ1行表示する（なければ出さない）
 function showSanitizeNote(){
   if(sanitizeDroppedCount<=0) return;
-  var msg="壊れていた記録を"+sanitizeDroppedCount+"件整理しました";
+  // 内訳を併記する（例：「壊れていた記録を3件整理しました（履歴2件・投げ1件）」）
+  var parts=[];
+  if(sanitizeDroppedDetail.history>0) parts.push("履歴"+sanitizeDroppedDetail.history+"件");
+  if(sanitizeDroppedDetail.current>0) parts.push("進行中のゲーム"+sanitizeDroppedDetail.current+"件");
+  if(sanitizeDroppedDetail.throws>0) parts.push("投げ"+sanitizeDroppedDetail.throws+"件");
+  var msg="壊れていた記録を"+sanitizeDroppedCount+"件整理しました"+(parts.length ? "（"+parts.join("・")+"）" : "");
   ["sanitize-note-setup","sanitize-note-main"].forEach(function(id){
     var n=el(id); if(n){ n.textContent=msg; n.style.display="block"; }
   });
