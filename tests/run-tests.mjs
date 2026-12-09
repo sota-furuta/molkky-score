@@ -19,10 +19,11 @@ if (start < 0 || end < 0 || end <= start) {
   process.exit(1);
 }
 const code = html.slice(start, end);
-const api = new Function(code + "\nreturn { computeGame: computeGame, teamMemberIndexAt: teamMemberIndexAt, teamNextMemberIndex: teamNextMemberIndex };")();
+const api = new Function(code + "\nreturn { computeGame: computeGame, teamMemberIndexAt: teamMemberIndexAt, teamNextMemberIndex: teamNextMemberIndex, teamColor: teamColor };")();
 const computeGame = api.computeGame;
 const teamMemberIndexAt = api.teamMemberIndexAt;
 const teamNextMemberIndex = api.teamNextMemberIndex;
+const teamColor = api.teamColor;
 
 let pass = 0, fail = 0;
 function eq(actual, expected, label) {
@@ -140,6 +141,17 @@ function T(list) { return list.map(function (pair) { return { p: pair[0], s: pai
   eq(throws3.map(function (_, i) { return teamMemberIndexAt(teams3, throws3, i); }), [0, 0, 1, 1, 2, 0, 0], "ローテーション: 3人チームは A→B→C→A");
 }
 
+// --- 13. チームの色（チームindexごとに固定、4色で回る） ---
+{
+  eq(teamColor(0), "#16a34a", "チーム色: 0番目は緑");
+  eq(teamColor(-1), teamColor(0), "チーム色: -1は0番目と同じ色に倒す");
+  eq(teamColor(1), "#2563eb", "チーム色: 1番目は青");
+  eq(teamColor(2), "#b45309", "チーム色: 2番目は琥珀");
+  eq(teamColor(3), "#7c3aed", "チーム色: 3番目は紫");
+  eq(teamColor(4), teamColor(0), "チーム色: 5チーム目は0番目と同じ色に回る");
+  eq(new Set([0, 1, 2, 3].map(teamColor)).size, 4, "チーム色: 4色は互いに異なる");
+}
+
 // ---------- computeStats（成績集計）のテスト ----------
 // index.html から isTeamGame / memberNameForThrow / computeStats の実コードを抜き出して検証する。
 // computeStats はグローバルな state.history を読むため、テスト用の state を引数で差し込む。
@@ -149,9 +161,12 @@ function extractFn(name) {
   const e = html.indexOf("\nfunction ", s + 10);
   return html.slice(s, e < 0 ? undefined : e);
 }
-const statsCode = ["isTeamGame", "memberNameForThrow", "computeStats"].map(extractFnSync).join("\n");
+const statsCode = ["isTeamGame", "memberNameForThrow", "newStatsEntry", "finalizeStatsList", "aggregatePlayerUnits", "computeStats", "computeTeamStats"].map(extractFnSync).join("\n");
 function makeStats(history) {
   return new Function("state", code + "\n" + statsCode + "\nreturn computeStats;")({ history: history });
+}
+function makeTeamStats(history) {
+  return new Function("state", code + "\n" + statsCode + "\nreturn computeTeamStats;")({ history: history });
 }
 let pass2 = 0, fail2 = 0;
 function eq2(actual, expected, label) {
@@ -263,6 +278,81 @@ function H(players, list, extra) {
   eq2(cs.map(function (s) { return s.name; }).slice(0, 3), ["C", "A", "B"], "S8: 勝率の高いCが先頭、同率のA・Bは登場順");
 }
 
+// --- S11. 個人戦／チーム戦の内訳（行タップで開く詳細の計算） ---
+{
+  const g1 = H(["A", "B"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]); // 個人戦、Aが勝ち
+  const g2 = H(["赤組", "青組"], [[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,2]], { mode: "team", teams: [["A", "B"], ["C", "D"]] }); // チーム戦、青組が勝ち
+  const solo = makeStats([g1, g2])(function (h) { return h.mode !== "team"; });
+  const team = makeStats([g1, g2])(function (h) { return h.mode === "team"; });
+  eq2([byName(solo, "A").games, byName(solo, "A").wins], [1, 1], "S11: Aの個人戦は1試合1勝");
+  eq2([byName(team, "A").games, byName(team, "A").wins], [1, 0], "S11: Aのチーム戦は1試合0勝");
+  eq2(byName(team, "B").games, 1, "S11: Bのチーム戦も1試合");
+}
+
+// --- T1. チーム戦：チーム名ごとに集計する（メンバーが変わっても同じチーム名で集計） ---
+{
+  const g1 = H(["赤組", "青組"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]], { mode: "team", teams: [["A", "B"], ["C", "D"]] });
+  const g2 = H(["赤組", "青組"], [[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,2]], { mode: "team", teams: [["A", "X"], ["C", "Y"]] });
+  const cs = makeTeamStats([g1, g2])();
+  const red = byName(cs, "赤組"), blue = byName(cs, "青組");
+  eq2([red.games, red.wins, red.exact50], [2, 1, 1], "T1: 赤組の試合/勝利/50点到達");
+  eq2([red.throwCount, red.throwSum], [10, 75], "T1: 赤組の投げ数/合計");
+  eq2([blue.games, blue.wins], [2, 1], "T1: 青組の試合/勝利");
+  eq2([red.breakCount, red.breakSum, red.breakAvg], [2, 17, 8.5], "T1: 赤組のブレイク（両ゲームとも先攻）");
+  eq2([blue.breakCount, blue.breakAvg], [0, 0], "T1: 青組にブレイクはない");
+  eq2(cs[0].name, "赤組", "T1: 同率なら登場順で赤組が先頭");
+}
+
+// --- T2. 個人戦の履歴はチーム集計に含まない ---
+{
+  const g1 = H(["赤組", "青組"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]], { mode: "team", teams: [["A", "B"], ["C", "D"]] });
+  const g2 = H(["赤組", "青組"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]); // 個人戦（同名だがチーム戦ではない）
+  const cs = makeTeamStats([g1, g2])();
+  eq2(byName(cs, "赤組").games, 1, "T2: 個人戦の履歴はチーム集計に入らない");
+  eq2(cs.length, 2, "T2: チームは2つだけ");
+}
+
+// --- T3. チームの失格を数える ---
+{
+  const cs = makeTeamStats([H(["赤組", "青組"], [[0,0],[1,5],[0,0],[1,5],[0,0]], { mode: "team", teams: [["A", "B"], ["C", "D"]] })])();
+  eq2([byName(cs, "赤組").dqs, byName(cs, "青組").wins], [1, 1], "T3: 失格したチームは失格1、相手チームは勝利1");
+}
+
+// --- T4. チーム戦：残り1チームでの勝利は50点到達に数えない ---
+{
+  const cs = makeTeamStats([H(["赤組", "青組"], [[0,0],[1,5],[0,0],[1,5],[0,0]], { mode: "team", teams: [["A", "B"], ["C", "D"]] })])();
+  eq2([byName(cs, "青組").wins, byName(cs, "青組").exact50], [1, 0], "T4: 残り1チームでの勝利は50点到達に数えない");
+}
+
+// --- T5. 同じチーム名が1ゲームに2つあっても1試合分だけ数える ---
+{
+  const cs = makeTeamStats([H(["A", "A"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2],[1,2]], { mode: "team", teams: [["X", "Y"], ["Z", "W"]] })])();
+  eq2(cs.length, 1, "T5: チームは1つだけ");
+  eq2([byName(cs, "A").games, byName(cs, "A").wins, byName(cs, "A").throwCount], [1, 1, 5], "T5: 重複名は1試合・1勝・先頭チームの5投だけ");
+}
+
+// --- S12. 個人戦でも同じ名前が2人いても1試合分だけ数える ---
+{
+  const cs = makeStats([H(["A", "A"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]])])();
+  eq2([byName(cs, "A").games, byName(cs, "A").wins, byName(cs, "A").throwCount], [1, 1, 5], "S12: 重複名は1試合・1勝・先頭の5投だけ");
+  eq2(cs.length, 1, "S12: プレイヤーは1人だけ");
+}
+
+// --- B1. 内訳（行タップで開く詳細）の文面 ---
+{
+  const bdCode = ["isTeamGame", "memberNameForThrow", "newStatsEntry", "finalizeStatsList", "aggregatePlayerUnits", "computeStats", "statsBreakdown"].map(extractFnSync).join("\n");
+  function breakdownFor(history) {
+    // statsBreakdown は statsPeriodMatch（期間の絞り込み）を使うが、このテストは期間「すべて」で行うため
+    // statsPeriodMatch は恒真のスタブで置き換える（日付依存の分岐はここでは対象外）。
+    return new Function("state", "function statsPeriodMatch(h){ return true; }\n" + code + "\n" + bdCode + "\nreturn statsBreakdown;")({ history: history });
+  }
+  const g1 = H(["A", "B"], [[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]);
+  const g2 = H(["赤組", "青組"], [[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,2]], { mode: "team", teams: [["A", "B"], ["C", "D"]] });
+  const bd = breakdownFor([g1, g2]);
+  eq2(bd("A"), "個人戦：1試合・1勝（勝率100%）／チーム戦：1試合・0勝（勝率0%）（期間の絞り込みのみ適用）", "B1: Aの内訳");
+  eq2(bd("Z"), "個人戦：—／チーム戦：—（期間の絞り込みのみ適用）", "B1: 記録のない人は両方—");
+}
+
 // ---------- editWarnings（修正時の差分予告）のテスト ----------
 // index.html から isTeamGame / editWarnings の実コードを抜き出して検証する。
 // editWarnings はグローバルな editThrowIndex を参照するため、テストでは引数として差し込む。
@@ -354,6 +444,36 @@ eq5(warningsFor(["赤組", "青組", "黄組"], [[0,12],[1,0],[2,5],[0,12],[1,0]
 eq5(warningsFor(["赤組", "青組", "黄組"], [[0,12],[1,12],[2,5],[0,12],[1,12],[2,5],[0,12],[1,12],[2,5],[0,12],[1,12],[2,5],[0,2],[1,5],[2,5]], 12, 1, { mode: "team", teams: [["a","b"],["c","d"],["e","f"]] }),
   [{ cls: "", text: "この修正で勝者がいなくなり、試合が再開します" },
    { cls: "bust", text: "⚠ この修正で、青組がバーストし、25点に戻ります" }], "E16: 3チームでの波及予告（バースト）");
+
+// ---------- previewEditThrow（修正前→修正後の合計）のテスト ----------
+// index.html から isTeamGame / editWarnings / previewEditThrow の実コードを抜き出して検証する。
+// previewEditThrow はグローバルな state と editThrowIndex を参照するため、テストでは引数として差し込む。
+const pvCode = ["isTeamGame", "editWarnings", "previewEditThrow"].map(extractFnSync).join("\n");
+function previewFor(players, list, editIdx, newScore, extra) {
+  const g = { players: players, throws: T(list) };
+  if (extra) { Object.keys(extra).forEach(function (k) { g[k] = extra[k]; }); }
+  const fn = new Function("state", "editThrowIndex", code + "\n" + pvCode + "\nreturn previewEditThrow;")({ currentGame: g }, editIdx);
+  return fn(newScore);
+}
+let pass7 = 0, fail7 = 0;
+function eq7(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass7++; }
+  else { fail7++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
+}
+
+// --- P1. 個人戦：修正前24点 → 修正後13点 ---
+{
+  const pv = previewFor(["A", "B"], [[0,12],[1,5],[0,12],[1,5]], 0, 1);
+  eq7([pv.totalBefore, pv.totalAfter, pv.remain], [24, 13, 37], "P1: 個人戦の修正前→修正後（24点 → 13点）");
+  eq7(pv.warnings, [], "P1: イベント変化なしで予告は空");
+}
+
+// --- P2. チーム戦：チーム合計の修正前24点 → 修正後13点 ---
+{
+  const pv = previewFor(["赤組", "青組"], [[0,12],[1,5],[0,12],[1,5]], 0, 1, { mode: "team", teams: [["a","b"],["c","d"]] });
+  eq7([pv.totalBefore, pv.totalAfter, pv.remain], [24, 13, 37], "P2: チーム戦の修正前→修正後（チーム合計）");
+}
 
 // ============================================================
 // グループ同期（純関数）のテスト
@@ -578,9 +698,22 @@ if (existsSync(appleIcon)) {
   chk(buf.readUInt32BE(16) === 180 && buf.readUInt32BE(20) === 180, "W3: image.png が 180x180");
 }
 
+// ---------- チーム戦セットアップの上部開始ボタン（静的チェック） ----------
+let pass8 = 0, fail8 = 0;
+function eq8(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass8++; }
+  else { fail8++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
+}
+eq8(html.indexOf('id="btn-start-team-top"') >= 0, true, "上部開始ボタン: チーム戦セットアップに存在する");
+eq8(html.indexOf('el("btn-start-team-top").addEventListener("click", startGame)') >= 0, true, "上部開始ボタン: 下部と同じ startGame に繋がっている");
+eq8(html.indexOf('id="btn-start-team-top"') > html.indexOf('id="setup-team"') && html.indexOf('id="btn-start-team-top"') < html.indexOf('id="btn-shuffle"'), true, "上部開始ボタン: チーム戦セットアップの内側（上部）にある");
+
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
 console.log("computeStats tests: " + pass2 + " passed, " + fail2 + " failed");
 console.log("editWarnings tests: " + pass5 + " passed, " + fail5 + " failed");
+console.log("previewEditThrow tests: " + pass7 + " passed, " + fail7 + " failed");
+console.log("setup static tests: " + pass8 + " passed, " + fail8 + " failed");
 console.log("sync tests: " + pass4 + " passed, " + fail4 + " failed");
 console.log("PWA tests: " + pass3 + " passed, " + fail3 + " failed");
-process.exit(fail + fail2 + fail3 + fail4 + fail5 > 0 ? 1 : 0);
+process.exit(fail + fail2 + fail3 + fail4 + fail5 + fail7 + fail8 > 0 ? 1 : 0);
