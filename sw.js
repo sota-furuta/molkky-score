@@ -2,13 +2,15 @@
 // 役割: ページ一式を端末に保持し、オフラインでも開けるようにする。
 // 記録データの保存は localStorage 側の担当で、このファイルでは扱わない。
 // 配信のたびに VERSION を上げること（古いキャッシュは activate で削除される）。
-const VERSION = "20261201-2";
+const VERSION = "20261210-1";
 const CACHE = "molkky-cache-" + VERSION;
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./image.png"
+  "./image.png",
+  "./icon-192.png",
+  "./icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -38,7 +40,10 @@ self.addEventListener("fetch", (event) => {
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((cache) => cache.put("./index.html", copy));
+            // キャッシュ保存は waitUntil で囲い、Service Worker が早期終了しても保存が完了するようにする
+            event.waitUntil(
+              caches.open(CACHE).then((cache) => cache.put("./index.html", copy))
+            );
           }
           return res;
         })
