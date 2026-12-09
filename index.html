@@ -121,7 +121,7 @@
   .mark.bust{color:var(--warn);} .mark.win{color:var(--accent);} .mark.dq{color:var(--danger);}
   /* history */
   .chips{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;}
-  .stats-filters{display:flex; gap:10px; margin:0 0 10px;}
+  .stats-filters{display:flex; gap:10px; margin:0 0 10px; flex-wrap:wrap;}
   .stats-filters label{flex:1; margin:0;}
   .stats-filters label span{font-size:13px; color:var(--muted); display:block; margin-bottom:4px;}
   .stats-filters select{font-size:15px; padding:8px;}
@@ -173,6 +173,9 @@
   .team-block:first-child{border-top:none; margin-top:2px; padding-top:0;}
   .mini-btn{min-height:48px; padding:6px 12px; font-size:14px; font-weight:700; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer;}
   .sb-members{display:block; font-size:12px; font-weight:400; color:var(--muted); white-space:normal; word-break:break-all;}
+  .sb-next{display:block; font-size:12px; font-weight:400; color:var(--muted); white-space:normal; word-break:break-all;}
+  .tc-dot{display:inline-block; width:12px; height:12px; border-radius:50%; vertical-align:-1px; margin-right:4px; flex:none;}
+  .rounds tr[data-name]{cursor:pointer;}
   .hidden{display:none !important;}
   /* グループ同期 */
   .join-banner{position:fixed; top:0; left:0; right:0; z-index:90; background:var(--hero-bg); color:var(--hero-text); padding:calc(10px + env(safe-area-inset-top, 0px)) 14px 12px; box-shadow:0 2px 10px rgba(0,0,0,.25);}
@@ -213,6 +216,7 @@
       <div id="name-fields"></div>
     </div>
     <div id="setup-team" class="hidden">
+      <button class="btn" id="btn-start-team-top" style="margin-bottom:12px;">ゲーム開始</button>
       <label for="team-count" class="cnt-lab">チーム数</label>
       <select id="team-count" class="cnt-sel"></select>
       <div id="team-fields"></div>
@@ -257,7 +261,7 @@
 
   <section id="tab-stats" class="hidden">
     <h2>成績</h2>
-    <p class="notice">過去のゲームから、プレイヤーごとの成績を集計しています（チーム戦を含みます）。チーム戦の試合数・勝利数・50点到達は、所属メンバー全員に数えています。チームの失格は個人の失格には数えていません。列の見出しをタップすると並び替えできます。</p>
+    <p class="notice" id="stats-note">過去のゲームから、プレイヤーごとの成績を集計しています（チーム戦を含みます）。チーム戦の試合数・勝利数・50点到達は、所属メンバー全員に数えています。チームの失格は個人の失格には数えていません。列の見出しをタップすると並び替えできます。行をタップすると個人戦／チーム戦の内訳が見られます。</p>
     <div class="stats-filters">
       <label><span>期間</span>
         <select id="stats-period">
@@ -272,6 +276,12 @@
           <option value="all">すべて</option>
           <option value="solo">個人戦</option>
           <option value="team">チーム戦</option>
+        </select>
+      </label>
+      <label><span>集計</span>
+        <select id="stats-unit">
+          <option value="player">プレイヤー</option>
+          <option value="team">チーム</option>
         </select>
       </label>
     </div>
@@ -410,6 +420,9 @@ function teamNextMemberIndex(teams, throwsList, teamIdx){
   for(var i=0;i<throwsList.length;i++) if(throwsList[i].p===teamIdx) cnt++;
   return cnt % teams[teamIdx].length;
 }
+// チームの色（チームindexごとに固定。スコアボード・ヒーロー・履歴で使う）
+var TEAM_COLORS=["#16a34a","#2563eb","#b45309","#7c3aed"];
+function teamColor(i){ if(i<0) return TEAM_COLORS[0]; return TEAM_COLORS[i % TEAM_COLORS.length]; }
 // === RULES END ===
 
 // ---------- 状態管理 ----------
@@ -529,7 +542,7 @@ function uid(){ return "g"+Date.now().toString(36)+Math.floor(Math.random()*1000
 // ---------- DOM ----------
 function el(id){ return document.getElementById(id); }
 var currentTab="battle";
-var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null, statsPeriod="all", statsMode="all", statsSort="wins", statsSortDir="desc", statsPerson="";
+var pendingScore=null, editThrowIndex=-1, editSelectedScore=null, histFilter="all", expandedHistId=null, statsPeriod="all", statsMode="all", statsSort="wins", statsSortDir="desc", statsPerson="", statsUnit="player", expandedStatsName=null;
 var histVisibleCount=10; // 履歴の段階表示：初期表示件数
 var resumedGame=false; // 起動時に保存済みの進行中ゲームを再開したかどうか（「前回の続きです」用）
 
@@ -1025,7 +1038,7 @@ el("btn-shuffle").addEventListener("click", function(){
     );
   }
 });
-el("btn-start").addEventListener("click", function(){
+function startGame(){
   if(setupMode==="team"){
     var tc=parseInt(el("team-count").value,10), teamNames=[], teams=[], counter=0;
     for(var t=0;t<tc;t++){
@@ -1057,7 +1070,9 @@ el("btn-start").addEventListener("click", function(){
   setResetMode=null; // リセット指定は開始で消費する
   resumedGame=false; // 新規開始したゲームは「前回の続き」ではない
   save(); showMain(); switchTab("battle");
-});
+}
+el("btn-start").addEventListener("click", startGame);
+el("btn-start-team-top").addEventListener("click", startGame);
 el("setup-set-reset").addEventListener("click", function(){
   // セットをリセットして新しい試合にする（メンバーと開始順は入力のまま、番号だけ第1セットへ）
   setResetMode=setupMode;
@@ -1177,6 +1192,7 @@ function renderBattle(){
     el("resume-note").classList.add("hidden");
     el("round-label").textContent="";
     el("battle-history").innerHTML="";
+    hero.style.borderLeft="";
     hero.innerHTML='<div class="hlabel">進行中のゲームはありません</div>';
     sb.innerHTML='<button class="btn" onclick="backToSetup()">セットアップへ戻る</button>';
     el("btn-undo").disabled=true; return;
@@ -1228,10 +1244,14 @@ function renderBattle(){
     hero.classList.remove("turn-flash"); void hero.offsetWidth; hero.classList.add("turn-flash");
   }
   lastThrowCount=g.throws.length; lastThrowerKey=throwerKey;
+  // ヒーローにチーム色の左ボーダーを付ける（チーム戦のみ）
+  hero.style.borderLeft = team ? "6px solid "+teamColor(c.finished ? c.winner : c.current) : "";
   var html="";
   g.players.forEach(function(name,i){
     var cls="sb-row"+(i===c.current&&!c.finished?" current":"")+(c.disqualified[i]?" dq":"");
-    html+='<div class="'+cls+'"><span class="sb-name">'+esc(name)+(team?'<span class="sb-members">'+esc(g.teams[i].join("・"))+'</span>':'')+'</span>';
+    // チーム戦：チーム色のドットと、次に投げるメンバーを小さく出す
+    var nextHtml = (team && !c.finished && !c.disqualified[i]) ? '<span class="sb-next">次に投げる人：'+esc(nextMemberName(g, i))+'</span>' : '';
+    html+='<div class="'+cls+'"><span class="sb-name">'+(team?'<span class="tc-dot" style="background:'+teamColor(i)+'"></span>':'')+esc(name)+(team?'<span class="sb-members">'+esc(g.teams[i].join("・"))+'</span>':'')+nextHtml+'</span>';
     if(c.finished && i===c.winner) html+='<span class="tag win">🏆 勝者</span>';
     else if(c.disqualified[i]) html+='<span class="tag dq">失格</span>';
     else if(i===c.current && !c.finished) html+='<span class="tag turn">▶ 投げる番</span>';
@@ -1259,7 +1279,7 @@ function roundsTableHTML(game, readonly){
   var byRound={};
   c.computed.forEach(function(t,idx){ (byRound[t.round]=byRound[t.round]||{})[t.p]={t:t,idx:idx}; });
   var html='<table class="rounds"><tr><th></th>';
-  game.players.forEach(function(n){ html+='<th>'+esc(n)+'</th>'; });
+  game.players.forEach(function(n,p){ html+='<th>'+(isTeamGame(game)?'<span class="tc-dot" style="background:'+teamColor(p)+'"></span>':'')+esc(n)+'</th>'; });
   html+='</tr>';
   for(var r=1;r<=maxRound;r++){
     html+='<tr><th>'+r+'</th>';
@@ -1351,7 +1371,7 @@ function renderHistory(){
     var div=document.createElement("div"); div.className="hist";
     var team=isTeamGame(h);
     var scores=h.players.map(function(n,i){
-      return esc(n)+(team ? "（"+esc(h.teams[i].join("・"))+"）" : "")+" "+c.totals[i]+"点";
+      return (team ? '<span class="tc-dot" style="background:'+teamColor(i)+'"></span>' : "")+esc(n)+(team ? "（"+esc(h.teams[i].join("・"))+"）" : "")+" "+c.totals[i]+"点";
     }).join("／");
     div.innerHTML='<div class="hist-head"><div class="hist-date">'+fmtDateTime(h.finishedAt)+(team ? ' <span class="tag turn">チーム戦</span>' : '')+(h.set>1 ? ' <span class="tag turn">第'+h.set+'セット</span>' : '')+'</div>'+
       '<div class="hist-win">🏆 '+esc(h.players[c.winner])+'</div><div class="hist-scores">'+scores+'</div></div>';
@@ -1382,10 +1402,62 @@ el("btn-more-history").addEventListener("click", function(){
 // 履歴（終了済みゲームのみ）からプレイヤー名ごとに集計する。表示のたびに再計算するので履歴削除にも追随する。
 // 勝者・バースト・失格は履歴の throws から computeGame で求める（履歴表示と同じ判定）。
 // 1投平均・ミス率は投げ値そのもの（バーストした投げも投げ値のまま）で集計する。
+// 集計エントリの初期形（computeStats / computeTeamStats で共用）
+function newStatsEntry(name){
+  return { name:name, games:0, wins:0, exact50:0, throwCount:0, throwSum:0, missCount:0, busts:0, dqs:0, breakCount:0, breakSum:0 };
+}
+// 派生指標の計算と既定の並び替え（勝利数→勝率→試合数）。共用。
+function finalizeStatsList(list){
+  list.forEach(function(s){
+    s.winRate = s.games>0 ? (s.wins/s.games*100) : 0;
+    s.perThrowAvg = s.throwCount>0 ? (s.throwSum/s.throwCount) : 0;
+    s.missRate = s.throwCount>0 ? (s.missCount/s.throwCount*100) : 0;
+    s.breakAvg = s.breakCount>0 ? (s.breakSum/s.breakCount) : 0;
+  });
+  list.sort(function(a,b){
+    if(b.wins!==a.wins) return b.wins-a.wins;
+    if(b.winRate!==a.winRate) return b.winRate-a.winRate;
+    return b.games-a.games;
+  });
+  return list;
+}
+// 1ゲームを h.players 単位で集計する（computeStats の個人戦分岐と computeTeamStats で共用）。
+// 同じ単位名が1ゲームに2回出る場合（チーム名の重複など）は、最初の1回だけ数える。
+// 2回目以降は投げも含めて数えない（重複名を1つの単位として扱う）。
+// そのため、2番目の単位の勝利・ブレイク・失格は拾わない（重複名は先頭の単位だけを数える、という集計ルール）。
+function aggregatePlayerUnits(h, c, ensure){
+  var exactWin = c.winner>=0 && c.computed.some(function(t){ return t.event==="win" && t.p===c.winner; });
+  var throwAgg=h.players.map(function(){ return { count:0, sum:0, miss:0, bust:0 }; });
+  c.computed.forEach(function(t){
+    var a=throwAgg[t.p];
+    a.count++;
+    a.sum+=t.s;
+    if(t.s===0) a.miss++;
+    if(t.event==="bust") a.bust++;
+  });
+  var counted={};
+  h.players.forEach(function(name,i){
+    if(counted[name]) return;
+    counted[name]=true;
+    var s=ensure(name);
+    s.games++;
+    s.throwCount+=throwAgg[i].count;
+    s.throwSum+=throwAgg[i].sum;
+    s.missCount+=throwAgg[i].miss;
+    s.busts+=throwAgg[i].bust;
+    if(c.disqualified[i]) s.dqs++;
+    if(i===c.winner){
+      s.wins++;
+      if(exactWin) s.exact50++;
+    }
+    // ブレイク（そのゲームの第1投）は先攻の単位に数える
+    if(c.computed.length>0 && c.computed[0].p===i){ s.breakCount++; s.breakSum+=c.computed[0].s; }
+  });
+}
 function computeStats(filterFn){
   var byName=Object.create(null), order=[];
   function ensure(name){
-    if(!byName[name]){ byName[name]={ name:name, games:0, wins:0, exact50:0, throwCount:0, throwSum:0, missCount:0, busts:0, dqs:0, breakCount:0, breakSum:0 }; order.push(name); }
+    if(!byName[name]){ byName[name]=newStatsEntry(name); order.push(name); }
     return byName[name];
   }
   var games = filterFn ? state.history.filter(filterFn) : state.history;
@@ -1433,49 +1505,34 @@ function computeStats(filterFn){
       });
       return;
     }
-    // 投げ単位の集計（このゲーム分）
-    var throwAgg=h.players.map(function(){ return { count:0, sum:0, miss:0, bust:0 }; });
-    c.computed.forEach(function(t){
-      var a=throwAgg[t.p];
-      a.count++;
-      a.sum+=t.s;
-      if(t.s===0) a.miss++;
-      if(t.event==="bust") a.bust++;
-    });
-    h.players.forEach(function(name,i){
-      var s=ensure(name);
-      s.games++;
-      s.throwCount+=throwAgg[i].count;
-      s.throwSum+=throwAgg[i].sum;
-      s.missCount+=throwAgg[i].miss;
-      s.busts+=throwAgg[i].bust;
-      // ブレイク（そのゲームの第1投）は先攻のプレイヤーに数える
-      if(c.computed.length>0 && c.computed[0].p===i){ s.breakCount++; s.breakSum+=c.computed[0].s; }
-      if(c.disqualified[i]) s.dqs++;
-      if(i===c.winner){
-        s.wins++;
-        if(exactWin) s.exact50++;
-      }
-    });
+    aggregatePlayerUnits(h, c, ensure);
   });
-  var list=order.map(function(n){ return byName[n]; });
-  list.forEach(function(s){
-    s.winRate = s.games>0 ? (s.wins/s.games*100) : 0;
-    s.perThrowAvg = s.throwCount>0 ? (s.throwSum/s.throwCount) : 0;
-    s.missRate = s.throwCount>0 ? (s.missCount/s.throwCount*100) : 0;
-    s.breakAvg = s.breakCount>0 ? (s.breakSum/s.breakCount) : 0;
+  return finalizeStatsList(order.map(function(n){ return byName[n]; }));
+}
+// チーム戦の履歴からチーム名ごとに集計する（同じチーム名は同じチームとして数える）。
+// 個人戦の履歴は含まない。エントリの形は computeStats と同じにする。
+function computeTeamStats(filterFn){
+  var byName=Object.create(null), order=[];
+  function ensure(name){
+    if(!byName[name]){ byName[name]=newStatsEntry(name); order.push(name); }
+    return byName[name];
+  }
+  var games = filterFn ? state.history.filter(filterFn) : state.history;
+  games.forEach(function(h){
+    if(!isTeamGame(h)) return;
+    var c=computeGame(h.players.length, h.throws);
+    aggregatePlayerUnits(h, c, ensure);
   });
-  list.sort(function(a,b){
-    if(b.wins!==a.wins) return b.wins-a.wins;
-    if(b.winRate!==a.winRate) return b.winRate-a.winRate;
-    return b.games-a.games;
-  });
-  return list;
+  return finalizeStatsList(order.map(function(n){ return byName[n]; }));
 }
 // 成績タブの絞り込み条件に履歴1件が合うか（形式：個人戦/チーム戦、期間：今日/今週（月曜始まり）/今月）
 function statsGameMatch(h){
   if(statsMode==="solo" && isTeamGame(h)) return false;
   if(statsMode==="team" && !isTeamGame(h)) return false;
+  return statsPeriodMatch(h);
+}
+// 期間の絞り込みだけに履歴1件が合うか（個人戦／チーム戦の内訳表示で使う）
+function statsPeriodMatch(h){
   if(statsPeriod==="all") return true;
   if(!h.finishedAt) return false;
   var d=new Date(h.finishedAt);
@@ -1493,10 +1550,29 @@ function statsGameMatch(h){
   var nextMonday=new Date(monday); nextMonday.setDate(nextMonday.getDate()+7);
   return d>=monday && d<nextMonday;
 }
-el("stats-period").addEventListener("change", function(){ statsPeriod=this.value; renderStats(); });
-el("stats-mode").addEventListener("change", function(){ statsMode=this.value; renderStats(); });
+el("stats-period").addEventListener("change", function(){ statsPeriod=this.value; expandedStatsName=null; renderStats(); });
+el("stats-mode").addEventListener("change", function(){ statsMode=this.value; expandedStatsName=null; renderStats(); });
+el("stats-unit").addEventListener("change", function(){ statsUnit=this.value; expandedStatsName=null; renderStats(); });
+// 現在の絞り込み・集計単位に合う履歴と成績リストを返す（成績表示とコピーで共用）
+function currentStatsData(){
+  var games=state.history.filter(statsGameMatch);
+  if(statsUnit==="team") games=games.filter(isTeamGame);
+  var list=sortStatsList(statsUnit==="team" ? computeTeamStats(statsGameMatch) : computeStats(statsGameMatch));
+  return { games:games, list:list };
+}
+// プレイヤー1人の個人戦／チーム戦の内訳（行タップで開く詳細用。期間の絞り込みだけを共有する）
+function statsBreakdown(name){
+  function find(list){ for(var i=0;i<list.length;i++) if(list[i].name===name) return list[i]; return null; }
+  var solo=find(computeStats(function(h){ return statsPeriodMatch(h) && !isTeamGame(h); }));
+  var team=find(computeStats(function(h){ return statsPeriodMatch(h) && isTeamGame(h); }));
+  function part(s, label){
+    if(!s || s.games===0) return label+"：—";
+    return label+"："+s.games+"試合・"+s.wins+"勝（勝率"+Math.round(s.winRate)+"%）";
+  }
+  return part(solo,"個人戦")+"／"+part(team,"チーム戦")+"（期間の絞り込みのみ適用）";
+}
 // 成績リストを現在の並び替え状態（statsSort/statsSortDir）で並び替える。
-// computeStats の既定順（勝利数→勝率→試合）の上に安定ソートするので、同値同士は方向によらず既定順を保つ
+// 成績の既定順（勝利数→勝率→試合。computeStats／computeTeamStats 共通）の上に安定ソートするので、同値同士は方向によらず既定順を保つ
 function sortStatsList(list){
   var sortVal={ games:function(s){ return s.games; }, wins:function(s){ return s.wins; }, winRate:function(s){ return s.winRate; }, throws:function(s){ return s.throwCount; }, perThrow:function(s){ return s.perThrowAvg; }, breakAvg:function(s){ return s.breakCount>0 ? s.breakAvg : -1; }, missRate:function(s){ return s.missRate; }, busts:function(s){ return s.busts; }, dqs:function(s){ return s.dqs; }, exact50:function(s){ return s.exact50; } };
   list.sort(function(a,b){
@@ -1513,12 +1589,20 @@ function sortStatsList(list){
 function renderStats(){
   el("stats-period").value=statsPeriod;
   el("stats-mode").value=statsMode;
+  el("stats-unit").value=statsUnit;
+  el("stats-note").textContent = statsUnit==="team"
+    ? "過去のチーム戦から、チームごとの成績を集計しています（同じチーム名は同じチームとして数えます）。列の見出しをタップすると並び替えできます。"
+    : "過去のゲームから、プレイヤーごとの成績を集計しています（チーム戦を含みます）。チーム戦の試合数・勝利数・50点到達は、所属メンバー全員に数えています。チームの失格は個人の失格には数えていません。列の見出しをタップすると並び替えできます。行をタップすると個人戦／チーム戦の内訳が見られます。";
   var box=el("stats-list"), scope=el("stats-scope");
   if(state.history.length===0){ scope.textContent=""; el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">まだ対戦履歴がありません<br>対戦タブでゲームを始めると、ここに成績が付きます</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
-  var games=state.history.filter(statsGameMatch);
+  // チーム集計では形式「個人戦」を選べなくする（組み合わせると定義上必ず0件になるため）
+  var soloOpt=el("stats-mode").querySelector('option[value="solo"]');
+  soloOpt.disabled = statsUnit==="team";
+  if(statsUnit==="team" && statsMode==="solo"){ statsMode="all"; el("stats-mode").value="all"; }
+  var data=currentStatsData();
+  var games=data.games, list=data.list;
   scope.textContent=games.length+"試合で集計しています"+((statsPeriod!=="all"||statsMode!=="all")?"（絞り込み中）":"");
   if(games.length===0){ el("stats-kpi").innerHTML=""; box.innerHTML='<p class="empty">条件に合うゲームがありません</p>'; el("btn-copy-stats").classList.add("hidden"); return; }
-  var list=sortStatsList(computeStats(statsGameMatch));
   // KPIカード：全員合計か、選んだ1人の数字を出す（期間・形式の絞り込みに連動。選んだ人が絞り込みに居ないときは全員表示に倒し、選択自体は保持する）
   var person=null;
   list.forEach(function(s){ if(s.name===statsPerson) person=s; });
@@ -1533,7 +1617,7 @@ function renderStats(){
     totThrows=tT;
     perAvg=tT ? tS/tT : 0; missPct=tT ? tM/tT*100 : 0; bustPct=tT ? tB/tT*100 : 0;
   }
-  var opts='<option value="">全員</option>'+list.map(function(s){ return '<option value="'+esc(s.name)+'">'+esc(s.name)+'</option>'; }).join("");
+  var opts='<option value="">'+(statsUnit==="team" ? "全チーム" : "全員")+'</option>'+list.map(function(s){ return '<option value="'+esc(s.name)+'">'+esc(s.name)+'</option>'; }).join("");
   el("stats-kpi").innerHTML='<p class="notice" style="margin:0 0 6px; font-weight:700;">まとめ <select id="stats-person" style="width:auto; display:inline-block; font-size:15px; padding:4px 8px;">'+opts+'</select></p><div class="kpi-grid">'+
     kpiCard("1投平均", totThrows ? perAvg.toFixed(1) : "—", totThrows ? "点" : "")+
     kpiCard("ミス率", totThrows ? Math.round(missPct)+"%" : "—", "")+
@@ -1543,7 +1627,7 @@ function renderStats(){
   var personSel=el("stats-person");
   personSel.value = person ? statsPerson : "";
   personSel.addEventListener("change", function(){ statsPerson=this.value; renderStats(); });
-  var cols=[["name","プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["throws","総投げ数"],["perThrow","1投平均"],["breakAvg","ブレイク平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
+  var cols=[["name",statsUnit==="team"?"チーム":"プレイヤー"],["games","試合"],["wins","勝利数"],["winRate","勝率"],["throws","総投げ数"],["perThrow","1投平均"],["breakAvg","ブレイク平均"],["missRate","ミス率"],["busts","バースト"],["dqs","失格"],["exact50","50点到達"]];
   var html='<table class="rounds"><tr>';
   cols.forEach(function(c){
     var arrow = statsSort===c[0] ? ' <span class="dir">'+(statsSortDir==="desc"?"▼":"▲")+'</span>' : '';
@@ -1552,16 +1636,30 @@ function renderStats(){
   });
   html+='</tr>';
   list.forEach(function(s){
-    html+='<tr><td style="font-weight:700; word-break:break-all; text-align:left;">'+esc(s.name)+'</td>'+
+    // 行タップの内訳はプレイヤー集計のみ。チーム集計の行には data-name を付けない（タップできる見た目にしない）
+    var rowAttr = statsUnit==="player" ? ' data-name="'+esc(s.name)+'"' : '';
+    var expMark = statsUnit==="player" ? ' <span style="font-weight:400; color:var(--muted); font-size:12px;">'+(expandedStatsName===s.name ? "▲" : "▼")+'</span>' : '';
+    html+='<tr'+rowAttr+'><td style="font-weight:700; word-break:break-all; text-align:left;">'+esc(s.name)+expMark+'</td>'+
       '<td>'+s.games+'</td><td>'+s.wins+'</td><td>'+Math.round(s.winRate)+'%</td>'+
       '<td>'+s.throwCount+'</td>'+
       '<td>'+s.perThrowAvg.toFixed(1)+'</td>'+
       '<td>'+(s.breakCount>0 ? s.breakAvg.toFixed(1) : "—")+'</td><td>'+Math.round(s.missRate)+'%</td>'+
       '<td>'+s.busts+'</td><td>'+s.dqs+'</td><td>'+s.exact50+'</td></tr>';
+    if(statsUnit==="player" && expandedStatsName===s.name){
+      html+='<tr class="stats-detail"><td colspan="'+cols.length+'" style="text-align:left; white-space:normal; word-break:break-all;">'+esc(statsBreakdown(s.name))+'</td></tr>';
+    }
   });
   html+='</table>';
   box.innerHTML=html;
   el("btn-copy-stats").classList.remove("hidden");
+  box.querySelectorAll("tr[data-name]").forEach(function(tr){
+    tr.addEventListener("click", function(){
+      if(statsUnit!=="player") return;
+      var nm=tr.getAttribute("data-name");
+      expandedStatsName = expandedStatsName===nm ? null : nm;
+      renderStats();
+    });
+  });
   box.querySelectorAll("th[data-sort]").forEach(function(th){
     th.addEventListener("click", function(){
       var key=th.getAttribute("data-sort");
@@ -1576,12 +1674,13 @@ function kpiCard(label, value, unit){
 }
 // 成績のコピー用テキスト（画面と同じ絞り込み・並び順で、表と同じ項目を1人1行にする）
 function buildStatsText(){
-  var games=state.history.filter(statsGameMatch);
+  var data=currentStatsData();
+  var games=data.games, list=data.list;
   if(games.length===0) return "";
-  var list=sortStatsList(computeStats(statsGameMatch));
   var periodLabel={all:"すべて",today:"今日",week:"今週",month:"今月"}[statsPeriod]||"すべて";
   var modeLabel={all:"すべて",solo:"個人戦",team:"チーム戦"}[statsMode]||"すべて";
-  var lines=["モルック成績（期間："+periodLabel+"／形式："+modeLabel+"／"+games.length+"試合）"];
+  var unitLabel=statsUnit==="team" ? "チーム" : "プレイヤー";
+  var lines=["モルック成績（集計："+unitLabel+"／期間："+periodLabel+"／形式："+modeLabel+"／"+games.length+"試合）"];
   list.forEach(function(s){
     lines.push(s.name+"："+s.games+"試合・"+s.wins+"勝・勝率"+Math.round(s.winRate)+"%・"+s.throwCount+"投・1投平均"+s.perThrowAvg.toFixed(1)+"・ブレイク平均"+(s.breakCount>0 ? s.breakAvg.toFixed(1) : "—")+"・ミス率"+Math.round(s.missRate)+"%・バースト"+s.busts+"・失格"+s.dqs+"・50点到達"+s.exact50);
   });
@@ -1718,8 +1817,9 @@ function previewEditThrow(score){
   var before=computeGame(g.players.length, g.throws);
   var simThrows=g.throws.map(function(t,i){ return i===editThrowIndex ? {p:t.p, s:score} : {p:t.p, s:t.s}; });
   var sim=computeGame(g.players.length, simThrows);
-  var finalTotal=sim.totals[g.throws[editThrowIndex].p];
-  return { totalAfter:finalTotal, remain:50-finalTotal, warnings:editWarnings(g, before, sim, score) };
+  var p=g.throws[editThrowIndex].p;
+  var finalTotal=sim.totals[p];
+  return { totalBefore:before.totals[p], totalAfter:finalTotal, remain:50-finalTotal, warnings:editWarnings(g, before, sim, score) };
 }
 function editWarnings(g, before, sim, score){
   var names=g.players, p=g.throws[editThrowIndex].p;
@@ -1776,7 +1876,7 @@ function editWarnings(g, before, sim, score){
 function selectEditScore(score){
   editSelectedScore=score;
   var pv=previewEditThrow(score);
-  var html='<div class="m-preview">修正後の合計 <b>'+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
+  var html='<div class="m-preview">最終合計 <b>'+pv.totalBefore+'点 → '+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
   pv.warnings.forEach(function(w){
     html+='<div class="m-warn'+(w.cls ? " "+w.cls : "")+'">'+esc(w.text)+'</div>';
   });
