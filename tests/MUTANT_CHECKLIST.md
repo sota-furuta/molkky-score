@@ -16,6 +16,8 @@
 | バーストの戻し先を25点以外にする | computeGame 2・9 |
 | 失格のしきい値を3回以外にする | computeGame 3・10 |
 | 失格者を番のスキップから外す | computeGame 4・10 |
+| 失格しても得点を0点にしない | computeGame 5b・BH4 |
+| 残り1人で勝者の得点を50点にしない | computeGame 5・5b・BH4（成績の50点到達に数えないことは S3） |
 | 残り1人での勝利（lastwin）を付けない | computeGame 5・11 |
 | ラウンド番号の進め方を変える | computeGame 6 |
 | 得点でミス連続がリセットされないようにする | computeGame 7 |
