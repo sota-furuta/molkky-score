@@ -78,7 +78,22 @@ function T(list) { return list.map(function (pair) { return { p: pair[0], s: pai
   eq(r.disqualified, [true, true, false], "残り1人: A・Bが失格");
   eq(r.winner, 2, "残り1人: 勝者はC");
   eq(r.finished, true, "残り1人: 終了");
-  eq(r.totals[2], 10, "残り1人: Cの合計");
+  eq(r.totals[2], 50, "残り1人: 勝者の得点は50点になる（公式ルール）");
+}
+
+// --- 5b. 失格したら得点は0点になる（公式ルール） ---
+{
+  // 3人。Aは13点持ったまま3連続ミスで失格 → 合計は0点、試合は継続
+  const r = computeGame(3, T([[0,11],[1,5],[2,5],[0,2],[1,5],[2,5],[0,0],[1,5],[2,5],[0,0],[1,5],[2,5],[0,0]]));
+  eq(r.disqualified[0], true, "失格0点: Aが失格");
+  eq(r.totals[0], 0, "失格0点: 13点持っていても合計は0点になる");
+  eq(r.computed[r.computed.length - 1].totalAfter, 0, "失格0点: 失格した投げの累計も0");
+  eq(r.finished, false, "失格0点: 2人残っているので継続");
+  eq(r.current, 1, "失格0点: 次はB");
+  // 2人。Aが失格したらBの勝利で、Bの得点は50点になる
+  const r2 = computeGame(2, T([[0,11],[1,8],[0,2],[1,10],[0,0],[1,5],[0,0],[1,8],[0,0]]));
+  eq(r2.totals, [0, 50], "失格0点: 2人戦は失格側0点・勝者50点");
+  eq(r2.winner, 1, "失格0点: 勝者はB");
 }
 
 // --- 6. ラウンドごとの集計（ラウンド番号と投げごとの累計） ---
@@ -396,14 +411,20 @@ eq5(warningsFor(["A", "B"], [[0,10],[1,1],[0,12],[1,1],[0,12],[1,1],[0,12],[1,1]
 eq5(warningsFor(["A", "B"], [[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,2],[1,2]], 8, 1),
   [{ cls: "win", text: "🏆 この修正で、勝者がBに変わります" }], "E3: 勝者交代");
 
+// --- E3b. 勝者交代で新勝者が残り1人勝利になる場合は50点化も予告する ---
+eq5(warningsFor(["A", "B"], [[0,12],[1,0],[0,0],[1,0],[0,0],[1,0]], 0, 0),
+  [{ cls: "win", text: "🏆 この修正で、勝者がBに変わります（得点は50点になります）" },
+   { cls: "dq", text: "⚠ この修正で、Aがミス3回連続で失格になり、得点は0点になります" },
+   { cls: "", text: "この修正で、Bの失格が取り消されます" }], "E3b: 勝者交代（残り1人勝利への交代）");
+
 // --- E4. 修正した投げ自体が3回目のミスで失格になる（3人戦） ---
 eq5(warningsFor(["A", "B", "C"], [[0,0],[1,5],[2,5],[0,0],[1,5],[2,5],[0,5]], 6, 0),
-  [{ cls: "dq", text: "⚠ ミス3回連続で失格になります" }], "E4: 本人の投げで失格");
+  [{ cls: "dq", text: "⚠ ミス3回連続で失格になり、得点は0点になります" }], "E4: 本人の投げで失格");
 
 // --- E5. 後続の投げで第三者（B）が失格になる ---
 // 修正前はAが途中で勝利し、Bの最後のミスは無効（ignored）。修正で試合が続くと、そのミスが3回連続になってBが失格する
 eq5(warningsFor(["A", "B"], [[0,12],[1,0],[0,12],[1,0],[0,12],[1,5],[0,12],[1,0],[0,2],[1,0],[0,0],[1,0]], 8, 1),
-  [{ cls: "dq", text: "⚠ この修正で、Bがミス3回連続で失格になります" }], "E5: 後続の投げで第三者が失格");
+  [{ cls: "dq", text: "⚠ この修正で、Bがミス3回連続で失格になり、得点は0点になります" }], "E5: 後続の投げで第三者が失格");
 
 // --- E6. 後続の投げで第三者（B）がバーストし、勝者がいなくなって試合が再開する ---
 eq5(warningsFor(["A", "B"], [[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,12],[1,12],[0,2],[1,5]], 8, 1),
@@ -446,7 +467,7 @@ eq5(warningsFor(["赤組", "青組", "黄組"], [[0,0],[1,5],[2,5],[0,0],[1,5],[
 // 修正前は赤組が途中で勝利し、青組の最後のミスは無効（ignored）。修正で試合が続くと、そのミスが3回連続になって青組が失格する（勝者がいなくなる再開予告も同時に出る）
 eq5(warningsFor(["赤組", "青組", "黄組"], [[0,12],[1,0],[2,5],[0,12],[1,0],[2,5],[0,12],[1,5],[2,5],[0,12],[1,0],[2,5],[0,2],[1,0],[2,5],[0,0],[1,0]], 12, 1, { mode: "team", teams: [["a","b"],["c","d"],["e","f"]] }),
   [{ cls: "", text: "この修正で勝者がいなくなり、試合が再開します" },
-   { cls: "dq", text: "⚠ この修正で、青組がミス3回連続で失格になります" }], "E15: 3チームでの波及予告（失格）");
+   { cls: "dq", text: "⚠ この修正で、青組がミス3回連続で失格になり、得点は0点になります" }], "E15: 3チームでの波及予告（失格）");
 
 // --- E16. 3チームでの波及予告：後続の投げで第三者チームがバーストする ---
 eq5(warningsFor(["赤組", "青組", "黄組"], [[0,12],[1,12],[2,5],[0,12],[1,12],[2,5],[0,12],[1,12],[2,5],[0,12],[1,12],[2,5],[0,2],[1,5],[2,5]], 12, 1, { mode: "team", teams: [["a","b"],["c","d"],["e","f"]] }),
@@ -926,9 +947,12 @@ function eq10(actual, expected, label) {
   if (a === e) { pass10++; } else { fail10++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
 }
 // 注：el は抜き出さない（el の直後にはモジュール変数の宣言が続き、抜き出すと巻き込んでしまうため、必要なハーネスでは引数で渡す）
-const bhCode = ["esc", "isTeamGame", "memberNameForThrow", "nextMemberName", "buildByRound", "battleHistoryHTML"].map(extractFnSync).join("\n");
+const bhCode = ["esc", "isTeamGame", "memberNameForThrow", "nextMemberName", "buildByRound", "roundsTableHTML", "battleHistoryHTML"].map(extractFnSync).join("\n");
 function battleHTMLFor(game, document) {
   return new Function("document", code + "\n" + bhCode + "\nreturn battleHistoryHTML;")(document)(game);
+}
+function roundsHTMLFor(game, document) {
+  return new Function("document", code + "\n" + bhCode + "\nreturn roundsTableHTML;")(document)(game);
 }
 {
   const doc = makeDocument(true);
@@ -958,6 +982,14 @@ function battleHTMLFor(game, document) {
   // rows: [0]=前置き, [1]=見出し, [2]=R1, [3]=R2, [4]=R3, [5]=R4（次の投げはラウンド4のB列）
   eq10(rows[5].split("<td>")[2].includes("sc next"), true, "BH3: 失格したAを飛ばしてラウンド4のB列に次マーカー");
   eq10(rows[1].includes("▼B"), true, "BH3: 列見出しの▼はB");
+}
+{
+  const doc = makeDocument(true);
+  // 履歴詳細表：失格した側の合計は0点、残り1人で勝った側の合計は50点（公式ルール）
+  const g = { players: ["るふー", "とも"], throws: T([[0, 11], [1, 8], [0, 2], [1, 10], [0, 0], [1, 5], [0, 0], [1, 8], [0, 0]]) };
+  const h = roundsHTMLFor(g, doc.document);
+  eq10(h.includes('<tr class="total"><td>合計</td><td>0</td><td>50</td></tr>'), true, "BH4: 合計行は失格0点・勝者50点");
+  eq10(h.includes('<span class="cum">計0</span><span class="mark dq">失格</span>'), true, "BH4: 失格した投げの累計は計0＋失格");
 }
 
 // ============================================================
