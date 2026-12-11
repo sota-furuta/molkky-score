@@ -381,7 +381,7 @@ function computeGame(playerCount, throwsList){
     var ev=null;
     if(s===0){
       missStreak[p]++;
-      if(missStreak[p]>=3){ disqualified[p]=true; ev="dq"; }
+      if(missStreak[p]>=3){ disqualified[p]=true; totals[p]=0; ev="dq"; } // 失格したら得点は0点になる（公式ルール）
     }else{
       missStreak[p]=0;
       totals[p]+=s;
@@ -390,6 +390,7 @@ function computeGame(playerCount, throwsList){
     }
     if(ev!=="win" && aliveCount()===1){
       for(var k=0;k<playerCount;k++) if(!disqualified[k]) winner=k;
+      totals[winner]=50; // 他の全員が失格したら、残った側の得点は50点になる（公式ルール）
       if(ev===null) ev="lastwin";
     }
     if(ev==="win") winner=p;
@@ -1819,13 +1820,13 @@ el("overlay").addEventListener("click", function(e){ if(e.target===el("overlay")
 //   残り1人での勝利      🏆 残り1人になるため勝利です！／🏆 残り1チームになるため勝利です！
 //                     → 🏆 この修正で、○○が残り1人となり勝利し、試合が終了します／残り1チームとなり勝利し、試合が終了します
 //   勝者交代           （記録モーダルに該当なし）
-//                     → 🏆 この修正で、勝者が○○に変わります
+//                     → 🏆 この修正で、勝者が○○に変わります（残り1人での勝利に変わる場合は「（得点は50点になります）」も付く）
 //   勝者がいなくなる    （記録モーダルに該当なし）
 //                     → この修正で勝者がいなくなり、試合が再開します
-//   失格（自分の投げ）   ⚠ ミス3回連続で失格になります／⚠ ミス3回連続でチームが失格になります
-//                     → ⚠ ミス3回連続で失格になります／⚠ ミス3回連続でチームが失格になります
+//   失格（自分の投げ）   ⚠ ミス3回連続で失格になり、得点は0点になります（チーム戦は「チームが」）
+//                     → 同上（記録モーダルと修正モーダルで同じ言い回し）
 //   失格（後続／第三者） （記録モーダルに該当なし）
-//                     → ⚠ この修正で、○○がミス3回連続で失格になります
+//                     → ⚠ この修正で、○○がミス3回連続で失格になり、得点は0点になります
 //   失格の取り消し      （記録モーダルに該当なし）
 //                     → この修正で、○○の失格が取り消されます
 //   バースト（自分の投げ） ⚠ 50点を超えるためバーストし、25点に戻ります／⚠ 50点を超えるためチームがバーストし、25点に戻ります
@@ -1842,7 +1843,7 @@ function previewThrow(score){
   var simThrows=g.throws.concat([{p:p,s:score}]);
   var sim=computeGame(g.players.length, simThrows);
   var mine=sim.computed[sim.computed.length-1];
-  return {p:p, totalAfter:mine.totalAfter, remain:50-mine.totalAfter, event:mine.event, missStreakAfter:mine.missStreakAfter};
+  return {p:p, totalAfter:mine.totalAfter, remain:50-mine.totalAfter, event:mine.event, missStreakAfter:mine.missStreakAfter, finished:sim.finished, winner:sim.winner};
 }
 function askScore(score){
   var g=state.currentGame; if(!g) return;
@@ -1850,11 +1851,14 @@ function askScore(score){
   pendingScore=score;
   var who = isTeamGame(g) ? (esc(g.players[pv.p])+'の'+esc(nextMemberName(g, pv.p))) : esc(g.players[pv.p]);
   var html='<div class="m-title">'+who+'に '+score+'点で記録しますか？</div>';
-  html+='<div class="m-preview">記録後の合計 <b>'+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
+  html+='<div class="m-preview">記録後の合計 <b>'+pv.totalAfter+'点</b>'+(pv.event==="dq" ? '' : '（あと'+pv.remain+'点）')+'</div>';
   if(pv.event==="bust") html+='<div class="m-warn bust">⚠ 50点を超えるため'+(isTeamGame(g)?"チームが":"")+'バーストし、25点に戻ります</div>';
   if(pv.event==="win") html+='<div class="m-warn win">🏆 50点ちょうどで'+(isTeamGame(g)?"チームの":"")+'勝利です！</div>';
-  if(pv.event==="lastwin") html+='<div class="m-warn win">🏆 '+(isTeamGame(g)?"残り1チーム":"残り1人")+'になるため勝利です！</div>';
-  if(pv.event==="dq") html+='<div class="m-warn dq">⚠ ミス3回連続で'+(isTeamGame(g)?"チームが":"")+'失格になります</div>';
+  if(pv.event==="lastwin") html+='<div class="m-warn win">🏆 '+(isTeamGame(g)?"残り1チーム":"残り1人")+'になるため勝利です！（得点は50点になります）</div>';
+  if(pv.event==="dq"){
+    html+='<div class="m-warn dq">⚠ ミス3回連続で'+(isTeamGame(g)?"チームが":"")+'失格になり、得点は0点になります</div>';
+    if(pv.finished && pv.winner>=0 && pv.winner!==pv.p) html+='<div class="m-warn win">🏆 '+esc(g.players[pv.winner])+'の勝利です！（得点は50点になります）</div>';
+  }
   else if(score===0 && pv.missStreakAfter===2) html+='<div class="m-warn dq">⚠ ミス2回連続です。次にミスすると'+(isTeamGame(g)?"チームが":"")+'失格になります</div>';
   html+='<button class="btn" id="m-ok">記録する</button><button class="btn sub" id="m-cancel">キャンセル</button>';
   openModal(html);
@@ -1923,7 +1927,7 @@ function previewEditThrow(score){
   var sim=computeGame(g.players.length, simThrows);
   var p=g.throws[editThrowIndex].p;
   var finalTotal=sim.totals[p];
-  return { totalBefore:before.totals[p], totalAfter:finalTotal, remain:50-finalTotal, warnings:editWarnings(g, before, sim, score) };
+  return { totalBefore:before.totals[p], totalAfter:finalTotal, remain:50-finalTotal, dqAfter:!!sim.disqualified[p], warnings:editWarnings(g, before, sim, score) };
 }
 function editWarnings(g, before, sim, score){
   var names=g.players, p=g.throws[editThrowIndex].p;
@@ -1941,19 +1945,20 @@ function editWarnings(g, before, sim, score){
       if(winIdx===editThrowIndex) warns.push({cls:"win", text: team ? "🏆 50点ちょうどでチームの勝利になります！" : "🏆 50点ちょうどで勝利になります！"});
       else warns.push({cls:"win", text:"🏆 この修正で、"+subj(names[sim.winner])+"50点ちょうどで勝利し、試合が終了します"});
     }else{
-      warns.push({cls:"win", text:"🏆 この修正で、"+subj(names[sim.winner])+(team?"残り1チーム":"残り1人")+"となり勝利し、試合が終了します"});
+      warns.push({cls:"win", text:"🏆 この修正で、"+subj(names[sim.winner])+(team?"残り1チーム":"残り1人")+"となり勝利し、試合が終了します（得点は50点になります）"});
     }
   }else if(before.finished && !sim.finished){
     warns.push({cls:"", text:"この修正で勝者がいなくなり、試合が再開します"});
   }else if(before.finished && sim.finished && before.winner!==sim.winner){
-    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+"に変わります"});
+    var exactNew=sim.computed.some(function(t){ return t.event==="win" && t.p===sim.winner; });
+    warns.push({cls:"win", text:"🏆 この修正で、勝者が"+names[sim.winner]+"に変わります"+(exactNew ? "" : "（得点は50点になります）")});
   }
   // 失格の変化（新たに失格／失格の取り消し）
   for(var i=0;i<names.length;i++){
     if(!before.disqualified[i] && sim.disqualified[i]){
       var dqAtEdit = i===p && sim.computed[editThrowIndex] && sim.computed[editThrowIndex].event==="dq";
-      if(dqAtEdit) warns.push({cls:"dq", text: team ? "⚠ ミス3回連続でチームが失格になります" : "⚠ ミス3回連続で失格になります"});
-      else warns.push({cls:"dq", text:"⚠ この修正で、"+subj(names[i])+"ミス3回連続で失格になります"});
+      if(dqAtEdit) warns.push({cls:"dq", text: team ? "⚠ ミス3回連続でチームが失格になり、得点は0点になります" : "⚠ ミス3回連続で失格になり、得点は0点になります"});
+      else warns.push({cls:"dq", text:"⚠ この修正で、"+subj(names[i])+"ミス3回連続で失格になり、得点は0点になります"});
     }else if(before.disqualified[i] && !sim.disqualified[i]){
       warns.push({cls:"", text:"この修正で、"+poss(names[i])+"失格が取り消されます"});
     }
@@ -1981,7 +1986,7 @@ function selectEditScore(score){
   var pv=previewEditThrow(score);
   if(!pv) return;
   editSelectedScore=score;
-  var html='<div class="m-preview">'+(editThrowIndex+1)+'投目：最終合計 <b>'+pv.totalBefore+'点 → '+pv.totalAfter+'点</b>（あと'+pv.remain+'点）</div>';
+  var html='<div class="m-preview">'+(editThrowIndex+1)+'投目：最終合計 <b>'+pv.totalBefore+'点 → '+pv.totalAfter+'点</b>'+(pv.dqAfter ? '' : '（あと'+pv.remain+'点）')+'</div>';
   pv.warnings.forEach(function(w){
     html+='<div class="m-warn'+(w.cls ? " "+w.cls : "")+'">'+esc(w.text)+'</div>';
   });
@@ -2116,7 +2121,7 @@ el("howto-content").innerHTML =
   '<p><b>投げ方：</b>投げる位置（手前側）から、木の棒（モルック）を下手投げで投げて、立てたピン（スキットル）を倒します。ピンは上の配置図の並びで立てます。</p>'+
   '<p><b>得点：</b>倒れたピンが1本だけのときは、そのピンに書かれた数字が得点です。2本以上倒れたときは、倒れた本数が得点です。倒れなかったら0点（ミス）です。</p>'+
   '<p><b>バースト：</b>合計が50点を超えたら、25点に戻ります。</p>'+
-  '<p><b>失格：</b>ミス（0点）が3回連続すると失格になり、以降の番は飛ばされます。</p>'+
+  '<p><b>失格：</b>ミス（0点）が3回連続すると失格になり、得点は0点になります。以降の番は飛ばされます。他の全員が失格した場合は、残った側の得点は50点になって勝利です。</p>'+
   '<p><b>勝利：</b>合計がちょうど50点になった人の勝ちです。残り1人になった場合も、その人が勝ちです。</p>'+
   '<p>このアプリでは、得点ボタンをタップして確認ポップアップで「記録する」を押すと、合計・バースト・失格・勝者を自動で計算します。</p>'+
   '<p><b>チーム戦：</b>セットアップ画面で「チーム戦」を選ぶと、2〜4チーム（各2〜4人）で対戦できます。得点・バースト・失格はチーム単位で数えます。ラウンドの中ではチームごとにメンバーが順番に投げ、1巡したら先頭のメンバーに戻ります。勝ち負けは個人戦と同じで、ちょうど50点で勝利、他の全チームが失格して残り1チームになった場合も、そのチームの勝ちです。</p>'+
