@@ -24,7 +24,7 @@ if (start < 0 || end < 0 || end <= start) {
   process.exit(1);
 }
 const code = html.slice(start, end);
-const api = new Function(code + "\nreturn { computeGame: computeGame, teamMemberIndexAt: teamMemberIndexAt, teamNextMemberIndex: teamNextMemberIndex, teamColor: teamColor };")();
+const api = new Function(code + "\nreturn { computeGame: computeGame, teamMemberIndexAt: teamMemberIndexAt, teamNextMemberIndex: teamNextMemberIndex, teamColor: teamColor, matchTargetOf: matchTargetOf, matchWinsOf: matchWinsOf, matchWinsAfter: matchWinsAfter, matchWinnerOf: matchWinnerOf, matchScoreText: matchScoreText, matchResultLine: matchResultLine, matchSetupFor: matchSetupFor, carryMatchWins: carryMatchWins };")();
 const computeGame = api.computeGame;
 const teamMemberIndexAt = api.teamMemberIndexAt;
 const teamNextMemberIndex = api.teamNextMemberIndex;
@@ -1191,13 +1191,13 @@ function eq14(actual, expected, label) {
 {
   const doc = makeDocument(false);
   // chip-edit-toggle は renderNameChips が innerHTML で作るボタンを el で引き直すため、あらかじめ登録しておく
-  ["player-count", "team-count", "name-fields", "team-fields", "name-chips", "setup-set-note", "setup-set-reset", "mode-solo", "mode-team", "setup-solo", "setup-team", "chip-edit-toggle"].forEach(function (id) {
+  ["player-count", "team-count", "name-fields", "team-fields", "name-chips", "setup-set-note", "setup-set-reset", "mode-solo", "mode-team", "setup-solo", "setup-team", "chip-edit-toggle", "match-target"].forEach(function (id) {
     const e = doc.document.createElement("div"); e.id = id;
   });
   const elFn = function (id) { return doc.document.getElementById(id); };
-  const fns = ["esc", "setInputValue", "wrapNameInput", "isDefaultName", "isDefaultTeamName", "recentNames", "renderNameChips", "isTeamGame", "memberNameForThrow", "lastFinishedGame", "sameNameSet", "nextSetInfo", "computeSetupPrefill", "hideSetNote", "fieldsMatchPrefill", "updateSetNote", "renderModeToggle", "buildNameFields", "memberDelLabel", "buildTeamFields", "updateNameStats", "updateMemberStats", "buildSetup", "setSetupMode"].map(extractFnSync).join("\n")
+  const fns = ["esc", "setInputValue", "wrapNameInput", "isDefaultName", "isDefaultTeamName", "recentNames", "renderNameChips", "isTeamGame", "memberNameForThrow", "lastFinishedGame", "sameNameSet", "nextSetInfo", "computeSetupPrefill", "setupMatchState", "hideSetNote", "fieldsMatchPrefill", "updateSetNote", "renderModeToggle", "buildNameFields", "memberDelLabel", "buildTeamFields", "updateNameStats", "updateMemberStats", "buildSetup", "setSetupMode"].map(extractFnSync).join("\n")
     + "\n" + statsBlock;
-  const prelude = "var setupNameTarget = null, chipEditMode = false, teamMemberCounts = [2, 2, 2, 2], droppedMemberValues = {}, teamCountsSourceKey = null, soloSourceKey = null, setResetMode = null, pendingTeamValues = null;\nvar hiddenNames = [];\nfunction saveHiddenNames(){}\n";
+  const prelude = "var setupNameTarget = null, chipEditMode = false, teamMemberCounts = [2, 2, 2, 2], droppedMemberValues = {}, teamCountsSourceKey = null, soloSourceKey = null, setResetMode = null, pendingTeamValues = null, matchTargetWired = false, matchTargetSourceKey = null;\nvar hiddenNames = [];\nfunction saveHiddenNames(){}\n";
   const prevGame = { id: "g1", players: ["A", "B"], teams: [["a1", "a2", "a3"], ["b1", "b2"]], throws: T([[0, 5], [1, 5]]), set: 1, mode: "team", finishedAt: "2026-11-30T10:00:00.000Z" };
   const state = { history: [prevGame], lastNames: [], lastTeams: { names: ["A", "B"], members: [["a1", "a2", "a3"], ["b1", "b2"]] }, currentGame: null };
   const api = new Function("state", "document", "Event", "el",
@@ -1563,7 +1563,8 @@ function eq17(actual, expected, label) {
   eq17(rsSrc.includes("keydown") && rsSrc.includes("Enter"), true, "ST1: 成績見出しのキー操作（Enter／Space）が配線されている（台帳310）");
   eq17(html.includes('<link rel="icon" href="image.png">'), true, "ST1: faviconがある（台帳321）");
   eq17(html.includes('id="howto-sync"'), true, "ST1: 遊び方の同期説明に id があり、renderSyncCard の書き換え先が実在する（台帳332）");
-  eq17(html.includes('setResetMode==="team" ? 1 :') && html.includes('setResetMode==="solo" ? 1 :'), true, "ST1: セットリセットの消費が開始処理にある（台帳359）");
+  const sgSrc = extractFnSync("startGame");
+  eq17(sgSrc.includes('setResetMode==="team"') && sgSrc.includes('setResetMode==="solo"') && sgSrc.includes("matchSetupFor"), true, "ST1: セットリセットの消費と先取判定が開始処理にある（台帳359）");
   // 記録モーダルと修正モーダルの文言の対応（台帳369：対応表コメントと実装リテラルの突き合わせ）
   const askSrc = extractFnSync("askScore");
   const ewSrc = extractFnSync("editWarnings");
@@ -1572,6 +1573,75 @@ function eq17(actual, expected, label) {
   eq17(askSrc.includes("バーストし、25点に戻ります") && ewSrc.includes("バーストし、25点に戻ります"), true, "ST2: バーストの文言は共通");
   eq17(askSrc.includes("ミス3回連続で") && ewSrc.includes("ミス3回連続で"), true, "ST2: 失格の文言は共通の言い回し");
   eq17(ewSrc.includes("この修正で、") && !askSrc.includes("この修正で"), true, "ST2: 「この修正で、」は修正モーダルだけ");
+}
+
+// ============================================================
+// 先取（2先・3先）のテスト
+// ============================================================
+let pass18 = 0, fail18 = 0;
+function eq18(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass18++; } else { fail18++; console.error("FAIL: " + label + "\n  expected: " + e + "\n  actual:   " + a); }
+}
+{
+  const winThrows = T([[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]); // Aが50点で勝利
+  const cWin = computeGame(2, winThrows);
+  // M1: 先取なしでは勝数もマッチ勝者も出ない
+  const g0 = { players: ["A", "B"], throws: winThrows };
+  eq18(api.matchWinsAfter(g0, cWin), null, "M1: 先取なしはセット勝数なし");
+  eq18(api.matchWinnerOf(g0, cWin), -1, "M1: 先取なしはマッチ勝者なし");
+  eq18(api.matchResultLine(g0, cWin), null, "M1: 先取なしは結果行なし");
+  // M2: 2先・開始時点1-0でAが勝てば2-0でマッチ勝利
+  const g1 = { players: ["A", "B"], throws: winThrows, matchTarget: 2, matchWins: [1, 0] };
+  eq18(api.matchWinsAfter(g1, cWin), [2, 0], "M2: セット勝数は結果込み");
+  eq18(api.matchWinnerOf(g1, cWin), 0, "M2: 先取数に達したらマッチ勝利");
+  eq18(api.matchResultLine(g1, cWin), "2先・セット勝数：A 2勝／B 0勝（マッチ勝利）", "M2: 結果行");
+  // M3: 3先・開始時点1-1でAが勝っても未決着
+  const g2 = { players: ["A", "B"], throws: winThrows, matchTarget: 3, matchWins: [1, 1] };
+  eq18(api.matchWinsAfter(g2, cWin), [2, 1], "M3: 3先の途中経過");
+  eq18(api.matchWinnerOf(g2, cWin), -1, "M3: 3先は2勝では決着しない");
+  // M4: 進行中は開始時点の勝数のまま
+  const cMid = computeGame(2, T([[0,12],[1,5]]));
+  eq18(api.matchWinsAfter(g1, cMid), [1, 0], "M4: 進行中は開始時点の勝数");
+  // M5: matchWins が壊れていても0として扱う
+  eq18(api.matchWinsOf({ players: ["A", "B"], matchTarget: 2, matchWins: ["x", -1] }), [0, 0], "M5: 壊れた勝数は0");
+  eq18(api.matchTargetOf({ matchTarget: 1 }), 0, "M5: 1は先取数として扱わない");
+}
+{
+  // M6: 継続時は勝数が名前について回る（並びが逆順でも）
+  const prev = { players: ["A", "B"], throws: T([[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,12],[1,5],[0,2]]), set: 1, matchTarget: 2, matchWins: [0, 0] };
+  const info = { set: 2, prev: prev };
+  eq18(api.matchSetupFor(info, ["B", "A"], 2, false), { target: 2, wins: [0, 1], carry: true }, "M6: 逆順でも勝数は人について回る");
+  // M7: マッチ決着後は新しい試合（勝数0）
+  const prevDecided = { players: ["A", "B"], throws: prev.throws, set: 2, matchTarget: 2, matchWins: [1, 0] };
+  eq18(api.matchSetupFor({ set: 3, prev: prevDecided }, ["B", "A"], 2, false), { target: 2, wins: [0, 0], carry: false }, "M7: 決着後は勝数リセット");
+  // M8: 先取数を変えたら新しい試合
+  eq18(api.matchSetupFor(info, ["B", "A"], 3, false), { target: 3, wins: [0, 0], carry: false }, "M8: 先取数変更で勝数リセット");
+  // M9: リセット指定・継続でない・先取なし
+  eq18(api.matchSetupFor(info, ["B", "A"], 2, true), { target: 2, wins: [0, 0], carry: false }, "M9: リセット指定で勝数リセット");
+  eq18(api.matchSetupFor(null, ["A", "B"], 2, false), { target: 2, wins: [0, 0], carry: false }, "M9: 継続でなければ勝数0から");
+  eq18(api.matchSetupFor(info, ["B", "A"], 0, false), { target: 0, wins: null, carry: false }, "M9: 先取なし");
+  // M10: 前回が先取なしで今回2先を選んだら新しい試合
+  const prevPlain = { players: ["A", "B"], throws: prev.throws, set: 3 };
+  eq18(api.matchSetupFor({ set: 4, prev: prevPlain }, ["B", "A"], 2, false), { target: 2, wins: [0, 0], carry: false }, "M10: 先取なし→2先は勝数0から");
+}
+{
+  // M11: sanitize で先取設定が残り、壊れた値は正規化される
+  const raw = JSON.stringify({ lastNames: [], lastTeams: null,
+    currentGame: { id: "c1", players: ["A", "B"], throws: [{ p: 0, s: 5 }], set: 2, matchTarget: 2, matchWins: [1, 0] },
+    history: [
+      { id: "h1", players: ["A", "B"], throws: [{ p: 0, s: 5 }], finishedAt: "2026-12-29T10:00:00.000Z", set: 1, matchTarget: 3, matchWins: [2, "x", 9] },
+      { id: "h2", players: ["A", "B"], throws: [{ p: 0, s: 5 }], finishedAt: "2026-12-29T11:00:00.000Z", matchTarget: 1, matchWins: [5, 5] }
+    ] });
+  const r = loadWith(raw);
+  eq18([r.state.currentGame.matchTarget, r.state.currentGame.matchWins], [2, [1, 0]], "M11: 進行中の先取設定が残る");
+  eq18([r.state.history[0].matchTarget, r.state.history[0].matchWins], [3, [2, 0]], "M11: 勝数は人数分に正規化");
+  eq18("matchTarget" in r.state.history[1], false, "M11: 不正な先取数は落とす");
+  // M12: 同名プレイヤーでも勝数の合計が増えない（出現順対応）
+  eq18(api.carryMatchWins(["A", "A", "B"], [1, 0, 0], ["B", "A", "A"]), [0, 1, 0], "M12: 同名は出現順で引き継ぐ");
+  // M13: 開始時点で先取数以上の勝数があっても、セット勝者が達していればその人がマッチ勝者
+  const gBroken = { players: ["A", "B"], throws: T([[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,12],[0,5],[1,2]]), matchTarget: 2, matchWins: [2, 1] };
+  eq18(api.matchWinnerOf(gBroken, computeGame(2, gBroken.throws)), 1, "M13: セット勝者を優先する");
 }
 
 console.log("computeGame tests: " + pass + " passed, " + fail + " failed");
@@ -1590,7 +1660,8 @@ console.log("setup DOM tests: " + pass14 + " passed, " + fail14 + " failed");
 console.log("roulette tests: " + pass15 + " passed, " + fail15 + " failed");
 console.log("syncNow/SW behavior tests: " + pass16 + " passed, " + fail16 + " failed");
 console.log("static tests: " + pass17 + " passed, " + fail17 + " failed");
-const totalPass = pass + pass2 + pass3 + pass4 + pass5 + pass7 + pass8 + pass9 + pass10 + pass11 + pass12 + pass13 + pass14 + pass15 + pass16 + pass17;
-const totalFail = fail + fail2 + fail3 + fail4 + fail5 + fail7 + fail8 + fail9 + fail10 + fail11 + fail12 + fail13 + fail14 + fail15 + fail16 + fail17;
+console.log("match tests: " + pass18 + " passed, " + fail18 + " failed");
+const totalPass = pass + pass2 + pass3 + pass4 + pass5 + pass7 + pass8 + pass9 + pass10 + pass11 + pass12 + pass13 + pass14 + pass15 + pass16 + pass17 + pass18;
+const totalFail = fail + fail2 + fail3 + fail4 + fail5 + fail7 + fail8 + fail9 + fail10 + fail11 + fail12 + fail13 + fail14 + fail15 + fail16 + fail17 + fail18;
 console.log("total: " + totalPass + " passed, " + totalFail + " failed");
 process.exit(totalFail > 0 ? 1 : 0);
