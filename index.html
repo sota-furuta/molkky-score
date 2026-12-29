@@ -210,6 +210,12 @@
       <button class="chip" id="mode-solo">個人戦</button>
       <button class="chip" id="mode-team">チーム戦</button>
     </div>
+    <label for="match-target" class="cnt-lab">先取（セット先取で勝敗を決める）</label>
+    <select id="match-target" class="cnt-sel">
+      <option value="0">なし（1セットごと）</option>
+      <option value="2">2先（2セット先取）</option>
+      <option value="3">3先（3セット先取）</option>
+    </select>
     <p class="notice hidden" id="setup-set-note" style="font-weight:700;"></p>
     <button class="btn sub hidden" id="setup-set-reset" style="margin:8px 0 10px;">新しい試合として始める（第1セットから）</button>
     <div id="name-chips"></div>
@@ -429,6 +435,62 @@ function teamNextMemberIndex(teams, throwsList, teamIdx){
 // チームの色（チームindexごとに固定。スコアボード・ヒーロー・履歴で使う）
 var TEAM_COLORS=["#16a34a","#2563eb","#b45309","#7c3aed"];
 function teamColor(i){ if(i<0) return TEAM_COLORS[0]; return TEAM_COLORS[i % TEAM_COLORS.length]; }
+// 先取（2先・3先）：matchTarget=先取セット数（0や未設定=なし）、matchWins=このセット開始時点のセット勝数（players と同じ並び）
+function matchTargetOf(g){ return (g && Number.isInteger(g.matchTarget) && g.matchTarget>=2) ? g.matchTarget : 0; }
+function matchWinsOf(g){
+  if(!matchTargetOf(g)) return null;
+  var w=Array.isArray(g.matchWins) ? g.matchWins : [];
+  return g.players.map(function(_, i){ return (Number.isInteger(w[i]) && w[i]>0) ? w[i] : 0; });
+}
+// このセットの結果まで含めたセット勝数（終了していなければ開始時点のまま）
+function matchWinsAfter(g, c){
+  var w=matchWinsOf(g); if(!w) return null;
+  if(c && c.finished && c.winner>=0) w[c.winner]++;
+  return w;
+}
+// 先取数に達した勝者（マッチ勝利）の index。達していなければ -1
+function matchWinnerOf(g, c){
+  var t=matchTargetOf(g); if(!t) return -1;
+  var w=matchWinsAfter(g, c);
+  // このセットの勝者が先取数に達していればその人がマッチ勝者。
+  // 開始時点で既に達している勝数があっても（壊れたデータ等）、セット勝者を優先する
+  if(c && c.finished && c.winner>=0 && w[c.winner]>=t) return c.winner;
+  for(var i=0;i<w.length;i++){ if(w[i]>=t) return i; }
+  return -1;
+}
+function matchScoreText(g, wins, escFn){
+  var e=escFn || function(x){ return x; };
+  return g.players.map(function(n, i){ return e(n)+" "+wins[i]+"勝"; }).join("／");
+}
+function matchResultLine(g, c){
+  var t=matchTargetOf(g); if(!t) return null;
+  return t+"先・セット勝数："+matchScoreText(g, matchWinsAfter(g, c))+(matchWinnerOf(g, c)>=0 ? "（マッチ勝利）" : "");
+}
+// 次のゲームの先取設定を決める。info=セット継続判定（nextSetInfo の結果）、names=今回の参加者（並び順）、
+// chosenTarget=選択中の先取数、reset=「新しい試合として始める」指定。
+// 前回と同じ先取数でマッチ未決着ならセット勝数を名前で引き継ぐ（並びが逆順でも勝数は人について回る）。
+// それ以外（先取数の変更・マッチ決着後・リセット・継続でない）は新しい試合として勝数0から。
+// セット勝数を名前で引き継ぐ。同名が複数いる場合は出現順で対応付け、勝数の合計が増えないようにする
+function carryMatchWins(prevPlayers, prevWins, names){
+  var used={};
+  return names.map(function(n){
+    for(var i=0;i<prevPlayers.length;i++){
+      if(prevPlayers[i]===n && !used[i]){ used[i]=true; return prevWins[i]; }
+    }
+    return 0;
+  });
+}
+function matchSetupFor(info, names, chosenTarget, reset){
+  if(!chosenTarget || chosenTarget<2) return { target:0, wins:null, carry:false };
+  if(info && !reset && matchTargetOf(info.prev)===chosenTarget){
+    var pc=computeGame(info.prev.players.length, info.prev.throws);
+    if(matchWinnerOf(info.prev, pc)<0){
+      var after=matchWinsAfter(info.prev, pc);
+      return { target:chosenTarget, wins:carryMatchWins(info.prev.players, after, names), carry:true };
+    }
+  }
+  return { target:chosenTarget, wins:names.map(function(){ return 0; }), carry:false };
+}
 // === RULES END ===
 
 // ---------- 状態管理 ----------
@@ -499,6 +561,15 @@ function sanitizeGame(g, isHistory){
   sanitizeDroppedDetail.throws += st.dropped;
   var out={ id:(typeof g.id==="string" && g.id) ? g.id : uid(), players:players, throws:throws };
   out.set=(typeof g.set==="number" && isFinite(g.set) && g.set>=1) ? Math.min(99, Math.floor(g.set)) : 1;
+  // 先取設定：2〜9の整数のときだけ残す。セット勝数は人数分に正規化し、壊れた値は0にする（ゲーム自体は落とさない）
+  var mt=(Number.isInteger(g.matchTarget) && g.matchTarget>=2 && g.matchTarget<=9) ? g.matchTarget : 0;
+  if(mt){
+    out.matchTarget=mt;
+    out.matchWins=players.map(function(_, i){
+      var v=Array.isArray(g.matchWins) ? g.matchWins[i] : 0;
+      return (Number.isInteger(v) && v>0) ? Math.min(99, v) : 0;
+    });
+  }
   if(teams){ out.mode="team"; out.teams=teams; }
   if(isHistory){
     out.finishedAt=(typeof g.finishedAt==="string") ? g.finishedAt : "";
@@ -738,7 +809,9 @@ function hideSetNote(){
     var raw=null;
     if(setupMode==="team" && setupPrefillTeams) raw=nextSetInfo("team", setupPrefillTeams.names, setupPrefillTeams.members);
     if(setupMode==="solo" && setupPrefillNames) raw=nextSetInfo("solo", setupPrefillNames, null);
-    rb.classList.toggle("hidden", !raw);
+    var ms0=setupMatchState(raw);
+    // 新しい試合になる場合（マッチ決着後・先取数の変更）はリセットボタン不要
+    rb.classList.toggle("hidden", !(raw && !(ms0.chosen>0 && !ms0.carry)));
   }
 }
 // 現在の入力欄がプリフィル（逆順の並び）のままかどうか。編集されていたら false
@@ -765,6 +838,25 @@ function fieldsMatchPrefill(){
   }
   return true;
 }
+// セットアップ画面の先取まわりの状態（注記・リセットボタンの表示判定に使う）
+// infoRaw=プリフィル基準のセット継続判定。carry=セット勝数を引き継ぐか、decided=前回でマッチが決まったか
+function setupMatchState(infoRaw){
+  var sel=el("match-target");
+  var chosen=sel ? (parseInt(sel.value,10)||0) : 0;
+  var st={ chosen:chosen, carry:false, decided:false, prevTarget:0, prevWinsAfter:null, prevWinner:-1 };
+  if(infoRaw && infoRaw.prev){
+    var prev=infoRaw.prev;
+    st.prevTarget=matchTargetOf(prev);
+    if(st.prevTarget){
+      var pc=computeGame(prev.players.length, prev.throws);
+      st.prevWinsAfter=matchWinsAfter(prev, pc);
+      st.prevWinner=matchWinnerOf(prev, pc);
+      st.decided=st.prevWinner>=0;
+      st.carry = chosen===st.prevTarget && !st.decided;
+    }
+  }
+  return st;
+}
 function updateSetNote(){
   var note=el("setup-set-note"); if(!note) return;
   var info=null, infoRaw=null;
@@ -773,15 +865,28 @@ function updateSetNote(){
   if(setupMode==="team" && setupPrefillTeams){ infoRaw=nextSetInfo("team", setupPrefillTeams.names, setupPrefillTeams.members); if(fieldsMatchPrefill()) info=infoRaw; }
   if(setupMode==="solo" && setupPrefillNames){ infoRaw=nextSetInfo("solo", setupPrefillNames, null); if(fieldsMatchPrefill()) info=infoRaw; }
   var rb=el("setup-set-reset");
+  var ms=setupMatchState(infoRaw);
   if(info){
-    note.textContent="前回と同じメンバーです。第"+info.set+"セットとして、開始順を逆順にしました（公式ルールではセットごとに逆順）";
+    var prev=info.prev;
+    if(ms.chosen>0 && ms.decided && ms.chosen===ms.prevTarget){
+      note.textContent="前回のマッチは"+prev.players[ms.prevWinner]+"の勝利でした（セット勝数 "+matchScoreText(prev, ms.prevWinsAfter)+"）。新しい試合として第1セットから始めます（開始順は逆順）";
+    }else if(ms.carry){
+      var namesNow = setupMode==="team" ? setupPrefillTeams.names : setupPrefillNames;
+      var winsNow = carryMatchWins(prev.players, ms.prevWinsAfter, namesNow);
+      note.textContent="前回と同じメンバーです。第"+info.set+"セットとして、開始順を逆順にしました。セット勝数は"+namesNow.map(function(n,i){ return n+" "+winsNow[i]+"勝"; }).join("／")+"です（"+ms.chosen+"先）";
+    }else if(ms.chosen>0){
+      note.textContent="前回と同じメンバーです。"+ms.chosen+"先の新しい試合として、第1セットから始めます（開始順は逆順）";
+    }else{
+      note.textContent="前回と同じメンバーです。第"+info.set+"セットとして、開始順を逆順にしました（公式ルールではセットごとに逆順）";
+    }
     note.classList.remove("hidden");
   }else{
     note.textContent="";
     note.classList.add("hidden");
   }
-  // リセットボタンは、文面が隠れる編集（開始順を手で戻す等）をしても出し続ける。開始時の判定で継続になる限り、リセットの行き先が必要なため
-  if(rb){ if(infoRaw) rb.classList.remove("hidden"); else rb.classList.add("hidden"); }
+  // リセットボタンは、文面が隠れる編集（開始順を手で戻す等）をしても出し続ける。開始時の判定で継続になる限り、リセットの行き先が必要なため。
+  // ただし新しい試合になる場合（マッチ決着後・先取数の変更）はリセットの行き先が既に第1セットなので出さない
+  if(rb){ rb.classList.toggle("hidden", !(infoRaw && !(ms.chosen>0 && !ms.carry))); }
 }
 function buildSetup(){
   computeSetupPrefill();
@@ -819,11 +924,25 @@ function buildSetup(){
     tsel.value = state.lastTeams ? state.lastTeams.names.length : 2;
     tsel.addEventListener("change", buildTeamFields);
   }
+  // 先取セレクト：直近のゲームが変わった回だけ、その先取数を初期値にする（利用者の手動変更は保持する）
+  var msel=el("match-target");
+  if(msel){
+    if(!matchTargetWired){ matchTargetWired=true; msel.addEventListener("change", updateSetNote); }
+    var prevG=lastFinishedGame();
+    var mkey=prevG ? prevG.id : "none";
+    if(mkey!==matchTargetSourceKey){
+      matchTargetSourceKey=mkey;
+      var pt=prevG ? matchTargetOf(prevG) : 0;
+      if(pt===2 || pt===3) msel.value=String(pt);
+    }
+  }
   renderModeToggle();
   buildNameFields();
   buildTeamFields();
   updateSetNote();
 }
+var matchTargetWired=false;
+var matchTargetSourceKey=null;
 function renderModeToggle(){
   el("mode-solo").classList.toggle("active", setupMode==="solo");
   el("mode-team").classList.toggle("active", setupMode==="team");
@@ -1109,6 +1228,11 @@ el("btn-shuffle").addEventListener("click", function(){
     );
   }
 });
+function chosenMatchTarget(){
+  var sel=el("match-target");
+  var v=sel ? (parseInt(sel.value,10)||0) : 0;
+  return v>=2 ? v : 0;
+}
 function startGame(){
   if(setupMode==="team"){
     var tc=parseInt(el("team-count").value,10), teamNames=[], teams=[], counter=0;
@@ -1126,7 +1250,9 @@ function startGame(){
     state.lastTeams={ names:teamNames.slice(), members:teams.map(function(m){ return m.slice(); }) };
     unhideNames(teamNames.concat(teams.reduce(function(a, m){ return a.concat(m); }, [])));
     var tinfo=nextSetInfo("team", teamNames, teams);
-    state.currentGame={ id:uid(), mode:"team", players:teamNames, teams:teams, throws:[], inHistory:false, set:(setResetMode==="team" ? 1 : (tinfo?tinfo.set:1)) };
+    var tms=matchSetupFor(tinfo, teamNames, chosenMatchTarget(), setResetMode==="team");
+    state.currentGame={ id:uid(), mode:"team", players:teamNames, teams:teams, throws:[], inHistory:false, set:((setResetMode==="team" || (tms.target>0 && !tms.carry)) ? 1 : (tinfo?tinfo.set:1)) };
+    if(tms.target){ state.currentGame.matchTarget=tms.target; state.currentGame.matchWins=tms.wins; }
   }else{
     var n=parseInt(el("player-count").value,10), names=[];
     for(var i=0;i<n;i++){
@@ -1136,7 +1262,9 @@ function startGame(){
     state.lastNames=names.slice();
     unhideNames(names);
     var sinfo=nextSetInfo("solo", names, null);
-    state.currentGame={ id:uid(), players:names, throws:[], inHistory:false, set:(setResetMode==="solo" ? 1 : (sinfo?sinfo.set:1)) };
+    var sms=matchSetupFor(sinfo, names, chosenMatchTarget(), setResetMode==="solo");
+    state.currentGame={ id:uid(), players:names, throws:[], inHistory:false, set:((setResetMode==="solo" || (sms.target>0 && !sms.carry)) ? 1 : (sinfo?sinfo.set:1)) };
+    if(sms.target){ state.currentGame.matchTarget=sms.target; state.currentGame.matchWins=sms.wins; }
   }
   setResetMode=null; // リセット指定は開始で消費する
   resumedGame=false; // 新規開始したゲームは「前回の続き」ではない
@@ -1277,14 +1405,20 @@ function renderBattle(){
     }
     el("resume-note").textContent=note;
   }
-  el("round-label").textContent = c.finished ? (g.set>1 ? "第"+g.set+"セット" : "") : ((g.set>1 ? "第"+g.set+"セット " : "")+"ラウンド "+c.nextRound);
+  var roundLabel = c.finished ? (g.set>1 ? "第"+g.set+"セット" : "") : ((g.set>1 ? "第"+g.set+"セット " : "")+"ラウンド "+c.nextRound);
+  if(matchTargetOf(g)>0){
+    roundLabel += (roundLabel ? "　" : "") + matchTargetOf(g)+"先 セット勝数："+matchScoreText(g, matchWinsAfter(g, c));
+  }
+  el("round-label").textContent = roundLabel;
   var team=isTeamGame(g);
   // ヒーロー内のメンバー表示の文字サイズは意図的に2種類ある：対戦中の「投げる人」は投擲場所から読むため17px、
   // 勝者ヒーローのメンバー一覧は補足情報のため .hlabel の13px。視認性優先の意図的な差として、このままにする（台帳346で明記）
   if(c.finished){
     var exactWin=c.computed.some(function(t){ return t.event==="win" && t.p===c.winner; });
     var winHtml = exactWin ? '<b>50</b> 点ちょうど' : '合計 <b>'+c.totals[c.winner]+'</b> 点（残り1'+(team?"チーム":"人")+'で勝利）';
-    hero.innerHTML='<div class="hlabel">🏆 勝者</div><div class="hname">'+esc(g.players[c.winner])+'</div><div class="hremain">'+winHtml+'</div>'+
+    var mWin=matchWinnerOf(g, c);
+    var matchLine = matchTargetOf(g)>0 ? '<div class="hlabel">セット勝数 '+matchScoreText(g, matchWinsAfter(g, c), esc)+'（'+matchTargetOf(g)+'先）</div>' : '';
+    hero.innerHTML='<div class="hlabel">'+(mWin>=0 ? '🏆 マッチ勝利' : '🏆 勝者')+'</div><div class="hname">'+esc(g.players[c.winner])+'</div><div class="hremain">'+winHtml+'</div>'+matchLine+
       (team ? '<div class="hlabel">'+esc(g.teams[c.winner].join("・"))+'</div>' : '')+
       '<button class="btn light" id="btn-copy-result" style="margin-top:12px;">結果をコピー</button>';
     var cb=el("btn-copy-result");
@@ -1442,8 +1576,9 @@ function renderHistory(){
     var scores=h.players.map(function(n,i){
       return (team ? '<span class="tc-dot" style="background:'+teamColor(i)+'"></span>' : "")+esc(n)+(team ? "（"+esc(h.teams[i].join("・"))+"）" : "")+" "+c.totals[i]+"点";
     }).join("／");
-    div.innerHTML='<div class="hist-head"><div class="hist-date">'+fmtDateTime(h.finishedAt)+(team ? ' <span class="tag turn">チーム戦</span>' : '')+(h.set>1 ? ' <span class="tag turn">第'+h.set+'セット</span>' : '')+'</div>'+
-      '<div class="hist-win">🏆 '+esc(h.players[c.winner])+'</div><div class="hist-scores">'+scores+'</div></div>';
+    var mTag = matchTargetOf(h)>0 ? ' <span class="tag turn">'+matchTargetOf(h)+'先 セット勝数'+matchWinsAfter(h, c).join("-")+'</span>' : '';
+    div.innerHTML='<div class="hist-head"><div class="hist-date">'+fmtDateTime(h.finishedAt)+(team ? ' <span class="tag turn">チーム戦</span>' : '')+(h.set>1 ? ' <span class="tag turn">第'+h.set+'セット</span>' : '')+mTag+'</div>'+
+      '<div class="hist-win">🏆 '+esc(h.players[c.winner])+(matchWinnerOf(h, c)>=0 ? '（マッチ勝利）' : '')+'</div><div class="hist-scores">'+scores+'</div></div>';
     var det=document.createElement("div"); det.className="hist-detail"; det.style.overflowX="auto";
     if(expandedHistId===h.id){ det.innerHTML=roundsTableHTML(h); } else det.classList.add("hidden");
     div.querySelector(".hist-head").addEventListener("click", function(){
@@ -1876,6 +2011,7 @@ function confirmScore(){
 // 履歴エントリの複製（チーム戦は mode/teams も一緒に複製する）
 function historyEntryFrom(g, finishedAt){
   var e={ id:g.id, players:g.players.slice(), throws:g.throws.map(function(t){ return {p:t.p, s:t.s}; }), finishedAt:finishedAt, set:(g.set||1) };
+  if(matchTargetOf(g)>0){ e.matchTarget=g.matchTarget; e.matchWins=matchWinsOf(g); }
   if(isTeamGame(g)){ e.mode="team"; e.teams=g.teams.map(function(m){ return m.slice(); }); }
   return e;
 }
@@ -2123,6 +2259,7 @@ el("howto-content").innerHTML =
   '<p><b>バースト：</b>合計が50点を超えたら、25点に戻ります。</p>'+
   '<p><b>失格：</b>ミス（0点）が3回連続すると失格になり、得点は0点になります。以降の番は飛ばされます。他の全員が失格した場合は、残った側の得点は50点になって勝利です。</p>'+
   '<p><b>勝利：</b>合計がちょうど50点になった人の勝ちです。残り1人になった場合も、その人が勝ちです。</p>'+
+  '<p><b>2先・3先：</b>セットアップ画面で「2先」か「3先」を選ぶと、先に2セット（3セット）勝った側がマッチの勝ちになります。セット勝数は対戦画面と履歴に表示され、セットごとに開始順は逆順になります。</p>'+
   '<p>このアプリでは、得点ボタンをタップして確認ポップアップで「記録する」を押すと、合計・バースト・失格・勝者を自動で計算します。</p>'+
   '<p><b>チーム戦：</b>セットアップ画面で「チーム戦」を選ぶと、2〜4チーム（各2〜4人）で対戦できます。得点・バースト・失格はチーム単位で数えます。ラウンドの中ではチームごとにメンバーが順番に投げ、1巡したら先頭のメンバーに戻ります。勝ち負けは個人戦と同じで、ちょうど50点で勝利、他の全チームが失格して残り1チームになった場合も、そのチームの勝ちです。</p>'+
   '<p id="howto-sync"><b>グループ同期：</b>設定タブでグループを作って合言葉（コード）を共有すると、記録をみんなの端末で共有できます。コードを知っている人は記録を見たり追加したりできます。</p></div>';
@@ -2198,14 +2335,17 @@ function buildResultText(){
   var g=state.currentGame; if(!g) return "";
   var c=currentComputed();
   if(!c || !c.finished || c.winner<0) return "";
+  var mLine=matchResultLine(g, c);
   if(isTeamGame(g)){
     var tlines=["モルック記録表（チーム戦"+(g.set>1 ? "・第"+g.set+"セット" : "")+"）", "勝者："+g.players[c.winner]+"（"+c.totals[c.winner]+"点）"];
+    if(mLine) tlines.push(mLine);
     g.players.forEach(function(n,i){
       tlines.push(n+"："+c.totals[i]+"点"+(c.disqualified[i]?"（失格）":"")+"（メンバー："+g.teams[i].join("・")+"）");
     });
     return tlines.join("\n");
   }
   var lines=["モルック記録表"+(g.set>1 ? "（第"+g.set+"セット）" : ""), "勝者："+g.players[c.winner]+"（"+c.totals[c.winner]+"点）"];
+  if(mLine) lines.push(mLine);
   g.players.forEach(function(n,i){
     lines.push(n+"："+c.totals[i]+"点"+(c.disqualified[i]?"（失格）":""));
   });
